@@ -37,11 +37,16 @@ impl Spool {
         })
     }
 
-    pub async fn push(&mut self, task: NewTask) -> io::Result<()> {
+    pub async fn push(&mut self, mut task: NewTask) -> io::Result<()> {
         self.row.clear();
         copy_field(&mut self.row, &task.line.to_string());
         self.row.push('\t');
         copy_field(&mut self.row, &task.key);
+        self.row.push('\t');
+        match task.cooperative_work.take() {
+            Some(work) => copy_field(&mut self.row, &work.json.to_string()),
+            None => self.row.push_str("\\N"),
+        }
         self.row.push('\t');
         copy_field(&mut self.row, &stored_geojson(task).to_string());
         self.row.push('\n');
@@ -102,19 +107,20 @@ pub async fn stage(conn: &mut PgConnection, spool: Spool) -> Result<u64, sqlx::E
         "CREATE TEMP TABLE upload_rows (
             line integer NOT NULL,
             key text NOT NULL,
+            cooperative_work jsonb,
             geojson jsonb NOT NULL
         ) ON COMMIT DROP",
     )
     .execute(&mut *conn)
     .await?;
     let mut copy = conn
-        .copy_in_raw("COPY upload_rows (line, key, geojson) FROM STDIN")
+        .copy_in_raw("COPY upload_rows (line, key, cooperative_work, geojson) FROM STDIN")
         .await?;
     copy.read_from(file).await?;
     let rows = copy.finish().await?;
     raw_sql(
         "CREATE TEMP TABLE upload_staged ON COMMIT DROP AS
-        SELECT line, key, lower(key) AS lower_key, geojson,
+        SELECT line, key, lower(key) AS lower_key, geojson, cooperative_work,
                ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(geojson->'features'->0->'geometry'), 4326))
                    AS geom
         FROM upload_rows;
@@ -205,8 +211,8 @@ pub struct Updated {
 }
 
 /// Rewrites the definitions of tasks whose keys are in the upload, where they differ, and
-/// reopens the closed ones. v3 stores no per-task instruction or cooperative work, so a task
-/// that has either counts as differing.
+/// reopens the closed ones. A definition is the GeoJSON plus the cooperative work. v3 stores no
+/// per-task instruction, so a task that has one counts as differing.
 pub async fn update(
     conn: &mut PgConnection,
     challenge: ChallengeId,
@@ -215,10 +221,12 @@ pub async fn update(
         "WITH changed AS (
             UPDATE tasks t SET
                 status = CASE WHEN c.reopen THEN 0 ELSE t.status END,
-                name = c.key, instruction = '', geojson = c.geojson, cooperative_work_json = NULL,
+                name = c.key, instruction = '', geojson = c.geojson,
+                cooperative_work_json = c.cooperative_work,
                 geom = c.geom, location = ST_Centroid(c.geom)
             FROM (
-                SELECT t.id, t.status IN (4, 9) AS reopen, s.key, s.geojson, s.geom
+                SELECT t.id, t.status IN (4, 9) AS reopen, s.key, s.geojson, s.cooperative_work,
+                       s.geom
                 FROM tasks t
                 JOIN upload_staged s ON lower(t.name) = s.lower_key
                 WHERE t.id IN (SELECT id FROM upload_locked) AND t.parent_id = $1
@@ -226,7 +234,7 @@ pub async fn update(
                        OR t.name <> s.key
                        OR t.instruction <> ''
                        OR t.geojson IS DISTINCT FROM s.geojson
-                       OR t.cooperative_work_json IS NOT NULL)
+                       OR t.cooperative_work_json IS DISTINCT FROM s.cooperative_work)
             ) c
             WHERE t.id = c.id
             RETURNING c.reopen
@@ -267,8 +275,9 @@ pub async fn insert(
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
         "INSERT INTO tasks
-            (name, parent_id, instruction, status, priority, geojson, geom, location)
-        SELECT s.key, $1, '', 0, $2, s.geojson, s.geom, ST_Centroid(s.geom)
+            (name, parent_id, instruction, status, priority, geojson, cooperative_work_json,
+             geom, location)
+        SELECT s.key, $1, '', 0, $2, s.geojson, s.cooperative_work, s.geom, ST_Centroid(s.geom)
         FROM upload_staged s
         WHERE NOT EXISTS (
             SELECT 1 FROM tasks t WHERE t.parent_id = $1 AND lower(t.name) = s.lower_key

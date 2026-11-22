@@ -18,7 +18,7 @@ use crate::config::UploadLimits;
 use crate::db;
 use crate::db::uploads::Spool;
 use crate::error::{Error, FieldError, Problem};
-use crate::model::{ChallengeId, UploadCounts};
+use crate::model::{ChallengeId, CooperativeType, UploadCounts};
 use crate::service;
 use crate::service::uploads::UploadError;
 
@@ -60,11 +60,18 @@ impl From<UploadError> for Error {
     fn from(e: UploadError) -> Error {
         match e {
             UploadError::NotFound => Error::NotFound,
-            UploadError::Cooperative => Error::Conflict(
-                "This is a cooperative challenge, and API v3 can't upload tasks to it yet. \
-                 Rebuild it on MapRoulette."
-                    .into(),
-            ),
+            UploadError::CooperativeType { upload, challenge } => {
+                let describe = |t: Option<CooperativeType>| match t {
+                    Some(t) => format!("cooperative work of type \"{}\"", t.name()),
+                    None => "no cooperative work".to_owned(),
+                };
+                Error::Validation(vec![FieldError::body(format!(
+                    "the upload has {}, but the challenge's tasks have {}. A challenge's kind of \
+                     cooperative work can't change once it has tasks",
+                    describe(upload),
+                    describe(challenge)
+                ))])
+            }
             UploadError::Invalid(tasks) => Error::Validation(
                 tasks
                     .into_iter()
@@ -88,8 +95,12 @@ impl From<UploadError> for Error {
 /// - an open task whose ID isn't in the upload is closed
 /// - a closed task whose ID _is_ in the upload is reopened
 ///
-/// Uploads are atomic; the entire upload is either applied or rejected. Cooperative
-/// challenges can't be updated using this endpoint (yet).
+/// Uploads are atomic; the entire upload is either applied or rejected.
+///
+/// A feature may have a `cooperativeWork` member, a proposed OSM edit in API v2's format.
+/// Every feature's work must be the same type. Once a challenge has tasks, every upload
+/// must have the same type of work as they do, or no work if they have none. This member
+/// is provisional: it will be replaced by a new format in the future.
 #[utoipa::path(
     put,
     path = "/challenges/{id}/tasks",
@@ -99,7 +110,8 @@ impl From<UploadError> for Error {
     request_body(
         content = String,
         content_type = "application/x-ndjson",
-        description = "One GeoJSON Feature per line, optionally gzip-compressed",
+        description = "One GeoJSON Feature per line, optionally gzip-compressed. A Feature's \
+                       `cooperativeWork` member is provisional",
     ),
     responses(
         (status = 200, description = "The challenge's tasks now match the upload", body = UploadSummary),
@@ -108,7 +120,6 @@ impl From<UploadError> for Error {
         (status = 403, description = "Not allowed to write to the challenge", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such challenge", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body took too long to arrive", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The challenge is of a type that doesn't support uploads yet", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The upload is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "Unsupported content type or encoding", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "Some features are invalid, as described in `errors`", body = Problem, content_type = "application/problem+json"),
@@ -128,10 +139,6 @@ pub async fn upload(
 
     let access = db::authz::challenge_access(&state.db, principal.user_id, id).await?;
     authz::upload_tasks(&principal, access)?;
-    let target = db::challenges::upload_target(&state.db, id)
-        .await?
-        .ok_or(Error::NotFound)?;
-    service::uploads::check(&target)?;
 
     let _receiving = uploads
         .receiving
@@ -141,7 +148,14 @@ pub async fn upload(
 
     let _applying = uploads.applying.acquire().await.expect("never closed");
     let mut tx = state.db.begin().await?;
-    let counts = service::uploads::apply(&mut tx, id, received.spool, MAX_ERRORS).await?;
+    let counts = service::uploads::apply(
+        &mut tx,
+        id,
+        received.spool,
+        received.cooperative,
+        MAX_ERRORS,
+    )
+    .await?;
     tx.commit().await?;
 
     tracing::info!(
@@ -169,6 +183,8 @@ struct Received {
     features: u64,
     /// The size in bytes of the upload (after any decompression)
     bytes: u64,
+    /// The type of the upload's cooperative work, if it has any
+    cooperative: Option<CooperativeType>,
 }
 
 /// Receives the request body and spools it to a file, within `receive_timeout`. A body that's
@@ -185,6 +201,8 @@ async fn spool(mut lines: Lines, limits: &UploadLimits) -> Result<Received, Erro
     let mut spool = Spool::new().map_err(spool_error)?;
     let mut errors = Vec::new();
     let mut features = 0;
+    // The type of the first cooperative work, and its line.
+    let mut cooperative: Option<(CooperativeType, u64)> = None;
     while let Some((line, text)) = lines.next().await.map_err(read_error)? {
         if text.trim_ascii().is_empty() {
             continue;
@@ -194,8 +212,30 @@ async fn spool(mut lines: Lines, limits: &UploadLimits) -> Result<Received, Erro
             return Err(Error::PayloadTooLarge);
         }
         match feature::parse(line, text) {
-            Ok(task) if errors.is_empty() => spool.push(task).await.map_err(spool_error)?,
-            Ok(_) => {}
+            Ok(task) => {
+                if let Some(work) = &task.cooperative_work {
+                    match cooperative {
+                        None => cooperative = Some((work.kind, line)),
+                        Some((kind, first)) if kind != work.kind => {
+                            errors.push(FieldError::line(
+                                line,
+                                Some(task.key.clone()),
+                                Some("/cooperativeWork/meta".into()),
+                                format!(
+                                    "is of type \"{}\", but line {first}'s is \"{}\". All \
+                                     cooperative work in an upload must be the same type",
+                                    work.kind.name(),
+                                    kind.name()
+                                ),
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                if errors.is_empty() {
+                    spool.push(task).await.map_err(spool_error)?;
+                }
+            }
             // Most likely the body isn't NDJSON at all, so every line would fail.
             Err(Invalid::Json(e)) if features == 1 => {
                 return Err(Error::Validation(vec![FieldError::line(
@@ -225,6 +265,7 @@ async fn spool(mut lines: Lines, limits: &UploadLimits) -> Result<Received, Erro
         spool,
         features,
         bytes: lines.bytes(),
+        cooperative: cooperative.map(|(kind, _)| kind),
     })
 }
 

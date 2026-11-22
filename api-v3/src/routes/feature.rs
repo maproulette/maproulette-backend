@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::error::FieldError;
-use crate::model::NewTask;
+use crate::model::{CooperativeType, CooperativeWork, NewTask};
 
 /// Maximum length of the GeoJSON feature's `id` (the task key), if it is a string
 /// (integer keys are also allowed, and are stored in the database stringified).
@@ -185,6 +185,17 @@ fn task(line: u64, mut feature: Map<String, Value>) -> Result<NewTask, Vec<Field
         ));
     }
 
+    let cooperative_work = match feature.remove("cooperativeWork") {
+        None | Some(Value::Null) => None,
+        Some(work) => match cooperative_work(work) {
+            Ok(work) => Some(work),
+            Err(p) => {
+                problems.push(p.within("/cooperativeWork"));
+                None
+            }
+        },
+    };
+
     feature.remove("bbox");
     for member in feature.keys() {
         problems.push(problem(token(member), "is an unrecognized property"));
@@ -196,6 +207,7 @@ fn task(line: u64, mut feature: Map<String, Value>) -> Result<NewTask, Vec<Field
             key,
             geometry,
             properties,
+            cooperative_work,
         }),
         (key, _) => Err(invalid(&key, problems)),
     }
@@ -239,6 +251,48 @@ fn long_form(key: &str) -> Option<String> {
         Some(suffix) => format!("{kind}/{id}@{suffix}"),
         None => format!("{kind}/{id}"),
     })
+}
+
+/// Checks v2's `cooperativeWork` format. Only `meta.version` is checked;
+/// if the check passes the rest is stored verbatim.
+fn cooperative_work(json: Value) -> Result<CooperativeWork, Problem> {
+    if !json.is_object() {
+        return Err(problem("", "must be an object"));
+    }
+    let Some(meta) = json.get("meta") else {
+        return Err(problem("/meta", "is required"));
+    };
+    let Some(meta) = meta.as_object() else {
+        return Err(problem("/meta", "must be an object"));
+    };
+    let kind = match (
+        meta.get("version").and_then(Value::as_i64),
+        meta.get("type"),
+    ) {
+        (Some(1), None) => CooperativeType::TagFix,
+        (Some(1), Some(_)) => {
+            return Err(problem(
+                "/meta/type",
+                "must be absent in version 1, which is always a tag fix",
+            ));
+        }
+        (Some(2), t) => match t.and_then(Value::as_i64) {
+            Some(1) => CooperativeType::TagFix,
+            Some(2) => CooperativeType::ChangeFile,
+            _ => {
+                return Err(problem(
+                    "/meta/type",
+                    "must be 1 (tag fix) or 2 (change file)",
+                ));
+            }
+        },
+        _ => return Err(problem("/meta/version", "must be 1 or 2")),
+    };
+    // Postgres can't store U+0000 in jsonb.
+    if json.to_string().contains("\\u0000") {
+        return Err(problem("", "must not contain the character U+0000"));
+    }
+    Ok(CooperativeWork { kind, json })
 }
 
 type Check = Result<(), Problem>;
@@ -425,6 +479,7 @@ mod tests {
                 key: "k1".into(),
                 geometry: point(),
                 properties: json!({"name": "x"}).as_object().unwrap().clone(),
+                cooperative_work: None,
             }
         );
     }
@@ -485,11 +540,62 @@ mod tests {
             with(feature(json!("k")), "attachments", json!([])),
             "/attachments",
         );
-        rejects(
-            with(feature(json!("k")), "cooperativeWork", json!({})),
-            "/cooperativeWork",
-        );
         rejects(with(feature(json!("k")), "a/b~c", json!(1)), "/a~1b~0c");
+    }
+
+    #[test]
+    fn cooperative_work_is_kept_as_uploaded() {
+        let tags = json!({"meta": {"version": 2, "type": 1}, "operations": [{"x": 1}]});
+        let file =
+            json!({"meta": {"version": 2, "type": 2}, "file": {"content": "PG9zbUNoYW5nZS8+"}});
+        let v1 = json!({"meta": {"version": 1}, "operations": []});
+        for (work, kind) in [
+            (tags, CooperativeType::TagFix),
+            (file, CooperativeType::ChangeFile),
+            (v1, CooperativeType::TagFix),
+        ] {
+            let task = parse_value(&with(feature(json!("k")), "cooperativeWork", work.clone()));
+            let expected = CooperativeWork { kind, json: work };
+            assert_eq!(task.unwrap().cooperative_work, Some(expected));
+        }
+        let none = with(feature(json!("k")), "cooperativeWork", json!(null));
+        assert_eq!(parse_value(&none).unwrap().cooperative_work, None);
+    }
+
+    #[test]
+    fn cooperative_work_needs_v2s_meta() {
+        for (work, pointer) in [
+            (json!([]), "/cooperativeWork"),
+            (json!({}), "/cooperativeWork/meta"),
+            (json!({"meta": 2}), "/cooperativeWork/meta"),
+            (json!({"meta": {}}), "/cooperativeWork/meta/version"),
+            (
+                json!({"meta": {"version": 3}}),
+                "/cooperativeWork/meta/version",
+            ),
+            (
+                json!({"meta": {"version": "2", "type": 1}}),
+                "/cooperativeWork/meta/version",
+            ),
+            (
+                json!({"meta": {"version": 1, "type": 1}}),
+                "/cooperativeWork/meta/type",
+            ),
+            (
+                json!({"meta": {"version": 2}}),
+                "/cooperativeWork/meta/type",
+            ),
+            (
+                json!({"meta": {"version": 2, "type": 3}}),
+                "/cooperativeWork/meta/type",
+            ),
+            (
+                json!({"meta": {"version": 2, "type": 1}, "x": "\u{0}"}),
+                "/cooperativeWork",
+            ),
+        ] {
+            rejects(with(feature(json!("k")), "cooperativeWork", work), pointer);
+        }
     }
 
     #[test]

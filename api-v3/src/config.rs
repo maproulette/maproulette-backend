@@ -44,7 +44,7 @@ impl Default for UploadLimits {
         UploadLimits {
             max_bytes: 100 * 1024 * 1024,
             max_features: 100_000,
-            max_line_bytes: 1024 * 1024,
+            max_line_bytes: 2 * 1024 * 1024,
             idle_timeout: Duration::from_secs(30),
             receive_timeout: Duration::from_secs(10 * 60),
             receiving: 8,

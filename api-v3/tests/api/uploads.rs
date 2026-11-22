@@ -142,6 +142,26 @@ impl Fixture {
         .unwrap()
     }
 
+    /// The challenge's `cooperative_type`, and its tasks' (name, cooperative work), sorted by name.
+    async fn cooperative(&self) -> (i32, Vec<(String, Option<Value>)>) {
+        let challenge_type = sqlx::query_scalar!(
+            r#"SELECT cooperative_type AS "t!" FROM challenges WHERE id = $1"#,
+            self.challenge.0
+        )
+        .fetch_one(&self.app.db)
+        .await
+        .unwrap();
+        let work = sqlx::query!(
+            "SELECT name, cooperative_work_json FROM tasks WHERE parent_id = $1 ORDER BY name",
+            self.challenge.0
+        )
+        .map(|r| (r.name, r.cooperative_work_json))
+        .fetch_all(&self.app.db)
+        .await
+        .unwrap();
+        (challenge_type, work)
+    }
+
     /// Open another connection to the test's database
     async fn connection(&self) -> PgConnection {
         PgConnection::connect_with(&self.app.db.connect_options())
@@ -215,6 +235,29 @@ fn feature(id: &str) -> Value {
 /// The `tasks.geojson` that v3 stores for an uploaded feature.
 fn stored(feature: Value) -> Value {
     json!({"type": "FeatureCollection", "features": [feature]})
+}
+
+fn with_work(id: &str, work: Value) -> Value {
+    let mut f = feature(id);
+    f["cooperativeWork"] = work;
+    f
+}
+
+fn tag_fix(tags: Value) -> Value {
+    json!({
+        "meta": {"version": 2, "type": 1},
+        "operations": [{
+            "operationType": "modifyElement",
+            "data": {"id": "node/1", "operations": [{"operation": "setTags", "data": tags}]},
+        }],
+    })
+}
+
+fn change_file() -> Value {
+    json!({
+        "meta": {"version": 2, "type": 2},
+        "file": {"type": "xml", "format": "osc", "encoding": "base64", "content": "PG9zbUNoYW5nZS8+"},
+    })
 }
 
 fn counts(
@@ -401,6 +444,75 @@ async fn reports_tasks_the_database_finds_invalid_and_writes_nothing() {
     ];
     assert_eq!(at, expected);
     assert_eq!(f.statuses().await, [("a".into(), CREATED)]);
+}
+
+#[tokio::test]
+async fn stores_cooperative_work_as_uploaded() {
+    let v1 = json!({"meta": {"version": 1}, "operations": []});
+    let tags = tag_fix(json!({"amenity": "cafe"}));
+    for (work, kind) in [(v1, 1), (tags, 1), (change_file(), 2)] {
+        let f = Fixture::new().await;
+        f.ok(&[with_work("a", work.clone()), feature("b")]).await;
+        let expected = (kind, vec![("a".into(), Some(work)), ("b".into(), None)]);
+        assert_eq!(f.cooperative().await, expected);
+        // The work isn't part of the stored GeoJSON.
+        let geojson = sqlx::query_scalar!(
+            "SELECT geojson FROM tasks WHERE parent_id = $1 AND name = 'a'",
+            f.challenge.0
+        )
+        .fetch_one(&f.app.db)
+        .await
+        .unwrap();
+        assert_eq!(geojson, stored(feature("a")));
+    }
+}
+
+#[tokio::test]
+async fn updates_tasks_whose_cooperative_work_changed() {
+    let f = Fixture::new().await;
+    let (cafe, bar) = (json!({"amenity": "cafe"}), json!({"amenity": "bar"}));
+    f.ok(&[
+        with_work("a", tag_fix(cafe.clone())),
+        with_work("b", tag_fix(cafe.clone())),
+    ])
+    .await;
+    let upload = [
+        with_work("a", tag_fix(bar.clone())),
+        with_work("b", tag_fix(cafe.clone())),
+    ];
+    assert_eq!(f.ok(&upload).await, counts(0, 1, 1, 0, 0, 2));
+    let expected = vec![
+        ("a".into(), Some(tag_fix(bar))),
+        ("b".into(), Some(tag_fix(cafe))),
+    ];
+    assert_eq!(f.cooperative().await, (1, expected));
+}
+
+#[tokio::test]
+async fn cooperative_work_must_be_one_type() {
+    let f = Fixture::new().await;
+    let tags = tag_fix(json!({"amenity": "cafe"}));
+    let mixed = [
+        with_work("a", tags.clone()),
+        feature("b"),
+        with_work("c", change_file()),
+    ];
+    let at: Vec<Value> = errors(&f.upload(&mixed).await)
+        .iter()
+        .map(|e| json!([e["line"], e["key"], e["pointer"]]))
+        .collect();
+    assert_eq!(at, [json!([3, "c", "/cooperativeWork/meta"])]);
+    assert!(f.statuses().await.is_empty());
+
+    // Once the challenge has tasks, the type can't change, and work can't be added or dropped.
+    f.ok(&[with_work("a", tags.clone())]).await;
+    errors(&f.upload(&[with_work("a", change_file())]).await);
+    errors(&f.upload(&[feature("a")]).await);
+    assert_eq!(f.cooperative().await, (1, vec![("a".into(), Some(tags))]));
+    let ordinary = Fixture::new().await;
+    ordinary.ok(&[feature("a")]).await;
+    errors(&ordinary.upload(&[with_work("a", change_file())]).await);
+    assert_eq!(ordinary.cooperative().await, (0, vec![("a".into(), None)]));
 }
 
 #[tokio::test]

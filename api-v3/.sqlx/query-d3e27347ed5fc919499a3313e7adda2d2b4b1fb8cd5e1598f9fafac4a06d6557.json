@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT geojson FROM tasks WHERE parent_id = $1 AND name = 'a'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "geojson",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "geojson"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d3e27347ed5fc919499a3313e7adda2d2b4b1fb8cd5e1598f9fafac4a06d6557"
+}

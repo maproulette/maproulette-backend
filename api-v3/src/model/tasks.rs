@@ -11,14 +11,43 @@ pub struct NewTask {
     pub geometry: Value,
     /// The Feature's properties, including `@id` for a key that names an OSM element.
     pub properties: serde_json::Map<String, Value>,
+    /// The Feature's `cooperativeWork`, if it has any.
+    pub cooperative_work: Option<CooperativeWork>,
+}
+
+/// What kind of OSM edit a cooperative challenge's tasks propose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CooperativeType {
+    /// Tag changes, made in the MapRoulette UI.
+    TagFix,
+    /// An osmChange file, opened in JOSM.
+    ChangeFile,
+}
+
+impl CooperativeType {
+    pub fn name(self) -> &'static str {
+        match self {
+            CooperativeType::TagFix => "tag fix",
+            CooperativeType::ChangeFile => "change file",
+        }
+    }
+}
+
+/// A task's proposed OSM edit, in v2's `cooperativeWork` format, which is stored verbatim.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CooperativeWork {
+    pub kind: CooperativeType,
+    pub json: Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadTarget {
     /// The priority of new tasks.
     pub default_priority: i32,
-    /// The challenge's tasks carry cooperative work (tag fixes or change files).
-    pub cooperative: bool,
+    /// The kind of cooperative work the challenge's tasks carry, if any.
+    pub cooperative_type: Option<CooperativeType>,
+    /// The challenge has tasks, open or not.
+    pub has_tasks: bool,
 }
 
 /// Summary of what an upload changed. Every uploaded task is counted exactly
