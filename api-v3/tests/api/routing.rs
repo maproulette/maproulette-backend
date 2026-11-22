@@ -52,3 +52,27 @@ async fn serves_openapi_document() {
         serde_json::to_value(maproulette::openapi()).unwrap()
     );
 }
+
+#[test]
+fn openapi_refs_resolve() {
+    fn refs<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(r) = m.get("$ref").and_then(|r| r.as_str()) {
+                    out.push(r);
+                }
+                m.values().for_each(|v| refs(v, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| refs(v, out)),
+            _ => {}
+        }
+    }
+    let doc = serde_json::to_value(maproulette::openapi()).unwrap();
+    let mut found = Vec::new();
+    refs(&doc, &mut found);
+    let missing: Vec<_> = found
+        .into_iter()
+        .filter(|r| doc.pointer(r.trim_start_matches('#')).is_none())
+        .collect();
+    assert!(missing.is_empty(), "unresolved refs: {missing:?}");
+}

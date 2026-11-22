@@ -39,6 +39,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 #[openapi(
     info(title = "MapRoulette API", version = "3"),
     servers((url = "/api/v3")),
+    // utoipa only collects schemas used in bodies, so ids used only as path parameters go here
+    components(schemas(crate::model::ChallengeId)),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;
