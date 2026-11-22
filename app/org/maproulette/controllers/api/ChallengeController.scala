@@ -106,14 +106,6 @@ class ChallengeController @Inject() (
   override def extractAndCreate(body: JsValue, createdObject: Challenge, user: User)(
       implicit c: Option[Connection] = None
   ): Unit = {
-    val localJson = (body \ "localGeoJSON").asOpt[JsValue] match {
-      case Some(local) => Some(Json.stringify(local))
-      case None        => None
-    }
-
-    if (!this.challengeProvider.buildTasks(user, createdObject, localJson)) {
-      super.extractAndCreate(body, createdObject, user)
-    }
     // we need to elevate the user permissions to super users to extract and create the tags
     this.extractTags(body, createdObject, User.superUser)
   }
