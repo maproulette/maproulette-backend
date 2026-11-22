@@ -120,6 +120,14 @@ fn task(line: u64, mut feature: Map<String, Value>) -> Result<NewTask, Vec<Field
             None
         }
     };
+    if let Some(key) = &key
+        && let Some(long) = long_form(key)
+    {
+        problems.push(problem(
+            "/id",
+            format!("must name the OSM element in full: use \"{long}\", not \"{key}\""),
+        ));
+    }
 
     let geometry = match feature.remove("geometry") {
         None | Some(Value::Null) => {
@@ -206,6 +214,31 @@ fn osm_element(key: &str) -> Option<&str> {
     let id_ok = id.starts_with(|c: char| ('1'..='9').contains(&c))
         && id.bytes().all(|b| b.is_ascii_digit());
     (matches!(kind, "node" | "way" | "relation") && id_ok).then_some(element)
+}
+
+/// The long form of a short-form element key (`way/123@7` for `w123@7`),
+/// if `key` is one. v2 let challenge authors pick how tasks named their OSM
+/// elements (with `osm_id_property`). v3 enforces one standard format.
+fn long_form(key: &str) -> Option<String> {
+    let (element, suffix) = match key.split_once('@') {
+        Some((element, suffix)) => (element, Some(suffix)),
+        None => (key, None),
+    };
+    let mut chars = element.chars();
+    let kind = match chars.next()?.to_ascii_lowercase() {
+        'n' => "node",
+        'w' => "way",
+        'r' => "relation",
+        _ => return None,
+    };
+    let id = chars.as_str();
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(match suffix {
+        Some(suffix) => format!("{kind}/{id}@{suffix}"),
+        None => format!("{kind}/{id}"),
+    })
 }
 
 type Check = Result<(), Problem>;
@@ -522,7 +555,6 @@ mod tests {
             ("way/", None),
             ("way/1@", None),
             ("way/1@a/b", None),
-            ("w123", None),
             ("area/1", None),
             ("Way/1", None),
         ] {
@@ -533,6 +565,23 @@ mod tests {
                 element,
                 "{key}"
             );
+        }
+    }
+
+    #[test]
+    fn short_form_element_keys_are_rejected() {
+        for (key, long) in [
+            ("w123", "way/123"),
+            ("n1", "node/1"),
+            ("r90@7", "relation/90@7"),
+            ("W123@", "way/123@"),
+            ("w0123@a@b", "way/0123@a@b"),
+        ] {
+            rejects_with(feature(json!(key)), "/id", &format!("use \"{long}\""));
+        }
+        for key in ["w", "w12a", "x123", "way123", "w 1", "ww1", "w-1"] {
+            assert_eq!(long_form(key), None, "{key}");
+            assert!(parse_value(&feature(json!(key))).is_ok(), "{key}");
         }
     }
 
