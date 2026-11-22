@@ -808,6 +808,16 @@ class TaskDAL @Inject() (
       throw new IllegalAccessException("Guest users cannot make edits to tasks.")
     }
 
+    // Deleted and disabled tasks are closed. Only challenge writers may close or reopen them.
+    val closedStatuses = Set(Task.STATUS_DELETED, Task.STATUS_DISABLED)
+    for (task <- tasks
+         if closedStatuses.contains(status) ||
+           closedStatuses.contains(task.status.getOrElse(Task.STATUS_CREATED))) {
+      this.manager.challenge
+        .retrieveById(task.parent)
+        .foreach(this.permission.hasObjectWriteAccess(_, user))
+    }
+
     for (task <- tasks) {
       this.manager.challenge.retrieveById(task.parent) match {
         case Some(parentChallenge) if parentChallenge.extra.paused =>
