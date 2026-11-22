@@ -921,15 +921,11 @@ class ChallengeDAL @Inject() (
           val overpassTargetType = (updates \ "overpassTargetType")
             .asOpt[String]
             .getOrElse(cachedItem.creation.overpassTargetType.getOrElse(""))
-          val dataOriginDate = (updates \ "dataOriginDate")
-            .asOpt[DateTime]
-            .getOrElse(cachedItem.dataOriginDate.getOrElse(DateTime.now()))
-          val status = (updates \ "status")
-            .asOpt[Int]
-            .getOrElse(cachedItem.status.getOrElse(Challenge.STATUS_NA))
-          val statusMessage = (updates \ "statusMessage")
-            .asOpt[String]
-            .getOrElse(cachedItem.statusMessage.getOrElse(""))
+          // v3 writes these too, so they're COALESCEd in the UPDATE rather than merged with
+          // the cached row, which could be stale
+          val dataOriginDate = (updates \ "dataOriginDate").asOpt[DateTime].map(_.toString)
+          val status         = (updates \ "status").asOpt[Int]
+          val statusMessage  = (updates \ "statusMessage").asOpt[String]
           val defaultPriority =
             (updates \ "defaultPriority").asOpt[Int].getOrElse(cachedItem.priority.defaultPriority)
           // if any of the priority rules have changed then we need to run the update priorities task
@@ -1040,9 +1036,9 @@ class ChallengeDAL @Inject() (
             SQL"""UPDATE challenges SET name = $name, owner_id = $ownerId, parent_id = $parentId, difficulty = $difficulty,
                   description = $description, info_link = $infoLink, blurb = $blurb, instruction = $instruction,
                   enabled = $enabled, featured = $featured, checkin_comment = $checkinComment, checkin_source = $checkinSource, overpass_ql = $overpassQL,
-                  remote_geo_json = $remoteGeoJson, overpass_target_type = $overpassTargetType, status = $status, status_message = $statusMessage, default_priority = $defaultPriority,
-                  data_origin_date = ${dataOriginDate
-              .toString()}::timestamptz, require_confirmation = $requireConfirmation, require_reject_reason = $requireRejectReason,
+                  remote_geo_json = $remoteGeoJson, overpass_target_type = $overpassTargetType, status = COALESCE($status, status),
+                  status_message = COALESCE($statusMessage, status_message), default_priority = $defaultPriority,
+                  data_origin_date = COALESCE($dataOriginDate::timestamptz, data_origin_date), require_confirmation = $requireConfirmation, require_reject_reason = $requireRejectReason,
                   high_priority_rule = ${if (StringUtils.isEmpty(highPriorityRule)) {
               Option.empty[String]
             } else {

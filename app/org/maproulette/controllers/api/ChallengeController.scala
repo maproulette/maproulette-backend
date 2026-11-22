@@ -1388,6 +1388,17 @@ class ChallengeController @Inject() (
     }
   }
 
+  override def internalUpdate(
+      requestBody: JsValue,
+      user: User
+  )(implicit id: String, parentId: Long, c: Option[Connection]): Option[Challenge] = {
+    val body = requestBody match {
+      case obj: JsObject => obj - "status" - "statusMessage"
+      case other         => other
+    }
+    super.internalUpdate(body, user)(id, parentId, c)
+  }
+
   /**
     * Creates a challenge gzipped package that contains the JSON to recreate the challenge, geojson to
     * recreate all the tasks, challenge info md file, metrics file at the time this function is executed,
