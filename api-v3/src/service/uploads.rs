@@ -9,10 +9,6 @@ pub enum UploadError {
     /// The challenge, or its project, was deleted.
     #[error("challenge not found")]
     NotFound,
-    /// The challenge is built from an Overpass query. Converting it needs its tasks renamed from
-    /// v2's bare OSM ids to element keys, which isn't built yet.
-    #[error("challenge is built from an Overpass query")]
-    Overpass,
     /// The challenge's tasks carry cooperative work, which v3 doesn't support yet.
     #[error("challenge is cooperative")]
     Cooperative,
@@ -26,9 +22,6 @@ pub enum UploadError {
 /// Checks that an upload may replace the challenge's tasks. `apply` checks again,
 /// but callers can use this to fail before receiving the body.
 pub fn check(target: &UploadTarget) -> Result<(), UploadError> {
-    if target.overpass {
-        return Err(UploadError::Overpass);
-    }
     if target.cooperative {
         return Err(UploadError::Cooperative);
     }

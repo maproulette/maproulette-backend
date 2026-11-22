@@ -281,10 +281,12 @@ async fn creates_tasks_in_v2s_shape() {
 async fn updates_the_challenge() {
     let f = Fixture::new().await;
     // Uploading converts a remote GeoJSON challenge, and repairs if it was stuck building.
+    let query = "[out:json];node;out;";
     sqlx::query!(
-        "UPDATE challenges SET overpass_ql = '', remote_geo_json = 'https://example.com/t.json', \
-         status = $2, status_message = 'stuck' WHERE id = $1",
+        "UPDATE challenges SET overpass_ql = $2, remote_geo_json = 'https://example.com/t.json', \
+         status = $3, status_message = 'stuck' WHERE id = $1",
         f.challenge.0,
+        query,
         BUILDING,
     )
     .execute(&f.app.db)
@@ -293,7 +295,10 @@ async fn updates_the_challenge() {
     f.ok(&[feature("a"), feature("b")]).await;
     let c = f.challenge_row().await;
     assert_eq!((c.status, c.status_message), (READY, None));
-    assert_eq!((c.overpass_ql, c.remote_geo_json), (None, None));
+    assert_eq!(
+        (c.overpass_ql.as_deref(), c.remote_geo_json),
+        (Some(query), None)
+    );
     assert!(c.refreshed && c.dated);
     assert!(c.bounding.unwrap().starts_with("POLYGON(("));
     assert_eq!(c.completion_metrics["total"], 2);
@@ -360,16 +365,6 @@ async fn matches_uploaded_tasks_to_existing_ones() {
             assert_eq!(t.geom, "POINT(-122.3 47.6)", "{}", t.name);
         }
     }
-}
-
-#[tokio::test]
-async fn refuses_overpass_challenges() {
-    let f = Fixture::new().await;
-    let set_query = "UPDATE challenges SET overpass_ql = '[out:json];node;out;' WHERE id = $1";
-    f.app.exec(set_query, f.challenge.0.into()).await;
-    let res = f.upload(&[feature("a")]).await;
-    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.json());
-    assert!(f.statuses().await.is_empty());
 }
 
 #[tokio::test]

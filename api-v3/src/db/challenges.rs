@@ -26,7 +26,6 @@ pub async fn upload_target(
     let row = sqlx::query!(
         r#"
         SELECT coalesce(c.default_priority, 0) AS "default_priority!",
-               coalesce(trim(c.overpass_ql), '') <> '' AS "overpass!",
                coalesce(c.cooperative_type, 0) <> 0 AS "cooperative!"
         FROM challenges c
         JOIN projects p ON p.id = c.parent_id
@@ -38,7 +37,6 @@ pub async fn upload_target(
     .await?;
     Ok(row.map(|r| UploadTarget {
         default_priority: r.default_priority,
-        overpass: r.overpass,
         cooperative: r.cooperative,
     }))
 }
@@ -54,10 +52,7 @@ pub async fn finish_upload(db: impl PgExecutor<'_>, id: ChallengeId) -> Result<u
         UPDATE challenges c SET
             last_task_refresh = now(),
             data_origin_date = now(),
-            -- clear any stored Overpass QL query or remote GeoJSON URL; turning
-            -- this challenge into what v2 calls a "local geojson challenge"
-            -- (one created by direct upload)
-            overpass_ql = NULL,
+            -- the tasks now come from uploads, not from v2 fetching this URL
             remote_geo_json = NULL,
             -- this matches v2's logic in ChallengeDAL.updateBoundingBox
             bounding = coalesce(

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE challenges SET overpass_ql = $2, remote_geo_json = 'https://example.com/t.json', status = $3, status_message = 'stuck' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ef28da5653ae2c3e776923e8bdcc80fc10c04006fe42a7152ed8fa4fbccc82f1"
+}

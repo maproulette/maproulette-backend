@@ -17,8 +17,6 @@ pub struct NewTask {
 pub struct UploadTarget {
     /// The priority of new tasks.
     pub default_priority: i32,
-    /// The challenge is built from an Overpass query.
-    pub overpass: bool,
     /// The challenge's tasks carry cooperative work (tag fixes or change files).
     pub cooperative: bool,
 }

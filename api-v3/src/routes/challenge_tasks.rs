@@ -60,11 +60,6 @@ impl From<UploadError> for Error {
     fn from(e: UploadError) -> Error {
         match e {
             UploadError::NotFound => Error::NotFound,
-            UploadError::Overpass => Error::Conflict(
-                "This challenge is built from an Overpass query, and API v3 can't upload tasks to \
-                 it yet. Rebuild it on MapRoulette, or upload to a new challenge."
-                    .into(),
-            ),
             UploadError::Cooperative => Error::Conflict(
                 "This is a cooperative challenge, and API v3 can't upload tasks to it yet. \
                  Rebuild it on MapRoulette."
@@ -93,9 +88,8 @@ impl From<UploadError> for Error {
 /// - an open task whose ID isn't in the upload is closed
 /// - a closed task whose ID _is_ in the upload is reopened
 ///
-/// Uploads are atomic; the entire upload is either applied or rejected. Challenges built
-/// from an Overpass query, and cooperative challenges, can't be updated using this endpoint
-/// (yet).
+/// Uploads are atomic; the entire upload is either applied or rejected. Cooperative
+/// challenges can't be updated using this endpoint (yet).
 #[utoipa::path(
     put,
     path = "/challenges/{id}/tasks",
