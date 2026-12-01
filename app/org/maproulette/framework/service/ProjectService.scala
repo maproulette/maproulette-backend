@@ -71,6 +71,7 @@ class ProjectService @Inject() (
             ),
             FilterGroup(
               List(
+                BaseParameter(Challenge.FIELD_DELETED, false, table = Some(Challenge.TABLE)),
                 FilterParameter
                   .conditional(
                     Challenge.FIELD_ENABLED,

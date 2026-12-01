@@ -26,6 +26,18 @@ class ProjectServiceSpec(implicit val application: Application) extends Framewor
       challenges.map(_.id) must contain theSameElementsAs this.defaultChallenges.map(_.id)
     }
 
+    "excludes challenges flagged for deletion from the list" taggedAs ProjectTag in {
+      val project = this.service
+        .create(Project(-1, User.superUser.osmProfile.id, "DeletedChildrenProject"), User.superUser)
+      val kept = this.challengeDAL
+        .insert(this.getTestChallenge("KeptChild", project.id), User.superUser)
+      val deleted = this.challengeDAL
+        .insert(this.getTestChallenge("DeletedChild", project.id), User.superUser)
+      this.challengeDAL.delete(deleted.id, User.superUser, immediate = false)
+
+      this.service.children(project.id).map(_.id) mustEqual List(kept.id)
+    }
+
     "create a new project" taggedAs ProjectTag in {
       val createdProject = this.service
         .create(
