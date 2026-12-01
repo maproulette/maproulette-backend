@@ -20,6 +20,38 @@ RUN \
     sbt clean compile dist && \
     unzip -d / target/universal/MapRouletteAPI.zip
 
+# Build api-v3 as a static musl binary and put it into the same image (useful for
+# end to end tests and CI). uses cargo zigbuild and cross compiles so building
+# on ARM macs doesn't run rustc under emulation which is stupid slow.
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.94-bookworm AS v3-builder
+
+ARG ZIG_VERSION=0.13.0
+ARG CARGO_ZIGBUILD_VERSION=0.19.8
+ARG TARGETARCH
+
+RUN \
+  curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-$(uname -m)-${ZIG_VERSION}.tar.xz" \
+    | tar -xJ -C /opt && \
+  ln -s "/opt/zig-linux-$(uname -m)-${ZIG_VERSION}/zig" /usr/local/bin/zig && \
+  cargo install --locked cargo-zigbuild --version "${CARGO_ZIGBUILD_VERSION}" && \
+  case "$TARGETARCH" in \
+    amd64) echo x86_64-unknown-linux-musl ;; \
+    arm64) echo aarch64-unknown-linux-musl ;; \
+    *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+  esac > /rust-target && \
+  rustup target add "$(cat /rust-target)"
+
+WORKDIR /api-v3
+COPY api-v3/Cargo.toml api-v3/Cargo.lock ./
+COPY api-v3/.sqlx .sqlx
+COPY api-v3/src src
+ENV SQLX_OFFLINE=true
+RUN \
+  --mount=type=cache,target=/usr/local/cargo/registry \
+  --mount=type=cache,target=/api-v3/target \
+  cargo zigbuild --release --locked --target "$(cat /rust-target)" && \
+  cp "target/$(cat /rust-target)/release/maproulette-backend" /maproulette-api-v3
+
 FROM docker.io/library/eclipse-temurin:${TEMURIN_JDK_TAG}
 
 # Runtime image needs to have the most up-to-date patches
@@ -34,6 +66,7 @@ RUN \
     chown -R 1001:0 /MapRouletteAPI
 
 COPY --from=builder --chown=1001:0 /MapRouletteAPI /MapRouletteAPI
+COPY --from=v3-builder /maproulette-api-v3 /usr/local/bin/maproulette-api-v3
 USER maproulette
 WORKDIR /MapRouletteAPI
 
