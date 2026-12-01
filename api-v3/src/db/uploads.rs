@@ -283,7 +283,7 @@ pub async fn insert(
             SELECT 1 FROM tasks t WHERE t.parent_id = $1 AND lower(t.name) = s.lower_key
         )
         ORDER BY s.line
-        ON CONFLICT (parent_id, lower(name)) DO NOTHING",
+        ON CONFLICT (parent_id, md5(lower(name))) DO NOTHING",
     )
     .persistent(false)
     .bind(challenge.0)
