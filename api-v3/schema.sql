@@ -3646,6 +3646,13 @@ CREATE INDEX idx_challenges_location ON public.challenges USING gist (location);
 
 
 --
+-- Name: idx_challenges_name_trgm; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_challenges_name_trgm ON public.challenges USING gin (name public.gin_trgm_ops);
+
+
+--
 -- Name: idx_challenges_owner_id_fkey; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3769,6 +3776,13 @@ CREATE UNIQUE INDEX idx_locked_item_type_item_id ON public.locked USING btree (i
 --
 
 CREATE UNIQUE INDEX idx_locked_single_edit_lock ON public.locked USING btree (user_id) WHERE (NOT is_review_claim);
+
+
+--
+-- Name: idx_projects_label_trgm; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_projects_label_trgm ON public.projects USING gin (COALESCE(NULLIF((display_name)::text, ''::text), (name)::text) public.gin_trgm_ops);
 
 
 --
@@ -4069,7 +4083,7 @@ CREATE INDEX idx_tasks_parent_id ON public.tasks USING btree (parent_id);
 -- Name: idx_tasks_parent_id_name; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX idx_tasks_parent_id_name ON public.tasks USING btree (parent_id, lower((name)::text));
+CREATE UNIQUE INDEX idx_tasks_parent_id_name ON public.tasks USING btree (parent_id, md5(lower((name)::text)));
 
 
 --
