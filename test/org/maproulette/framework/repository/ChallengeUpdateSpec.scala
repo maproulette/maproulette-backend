@@ -17,8 +17,10 @@ class ChallengeUpdateSpec(implicit val application: Application) extends Framewo
     db.withConnection { implicit c =>
       SQL"""SELECT status, status_message, data_origin_date::date::text AS origin
             FROM challenges WHERE id = ${challenge.id}"""
-        .as((get[Option[Int]]("status") ~ get[Option[String]]("status_message") ~
-          get[Option[String]]("origin")).map(flatten).single)
+        .as(
+          (get[Option[Int]]("status") ~ get[Option[String]]("status_message") ~
+            get[Option[String]]("origin")).map(flatten).single
+        )
     }
 
   "ChallengeDAL.update" should {
