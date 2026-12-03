@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE challenges SET\n            name = 'Fix websites', description = 'About', instruction = '', difficulty = 3,\n            checkin_comment = '#maproulette', checkin_source = NULL, info_link = '',\n            cooperative_type = 1, last_task_refresh = '2026-11-01T00:00:00Z',\n            bounding = ST_MakeEnvelope(-1, -2, 3, 4, 4326),\n            completion_metrics = build_completion_metrics(14, 3, 2, 1, 1, 1, 1, 1, 1, 1, 2)\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed6406ba662a8f09e7b686b358a90e90baf36b61248196f39b805af4c8d7f5af"
+}

@@ -1,4 +1,5 @@
 mod challenge_tasks;
+mod challenges;
 mod drain;
 mod extract;
 mod feature;
@@ -88,9 +89,12 @@ fn probes() -> OpenApiRouter<AppState> {
         .routes(routes!(health::health))
 }
 
-/// Routes behind `auth::resolve`.
+/// Routes behind `auth::resolve`. This includes routes anyone can call, so that an
+/// invalid token returns a 401 instead of being ignored. (An invalid or expired session
+/// cookie is ignored, and the request is treated as anonymous.)
 fn authenticated() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(challenges::get))
         .routes(routes!(me::me))
         .routes(routes!(tokens::list, tokens::create))
         .routes(routes!(tokens::revoke))
