@@ -39,11 +39,12 @@ pub enum TokenKind {
 
 impl Principal {
     /// Fails unless the principal may act with `scope`. A session acts with the user's full role,
-    /// so it has every scope. A token has the scopes it was created with.
+    /// so it has every scope. A token has the scopes it was created with, plus any scopes those
+    /// imply (e.g. `challenges:write` implies `challenges:read`).
     pub fn require_scope(&self, scope: Scope) -> Result<(), Error> {
         match &self.via {
             Via::Session => Ok(()),
-            Via::Token { scopes, .. } if scopes.contains(&scope) => Ok(()),
+            Via::Token { scopes, .. } if scopes.iter().any(|s| s.grants(scope)) => Ok(()),
             Via::Token { .. } => Err(Error::InsufficientScope(scope.as_str())),
         }
     }

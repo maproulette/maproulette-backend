@@ -680,7 +680,7 @@ async fn authenticates_and_authorizes() {
 
     assert_eq!(send(req()).await.status, StatusCode::UNAUTHORIZED);
 
-    let (token, _) = f.app.credential(&f.user, "pat", &["tasks:map"]).await;
+    let (token, _) = f.app.credential(&f.user, "pat", &["challenges:read"]).await;
     let res = send(req().bearer_auth(token.as_str())).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
     assert_eq!(
