@@ -192,6 +192,10 @@ class UserRepository @Inject() (
           Comment.TABLE
         )
         .executeUpdate()
+      // The events table has copies of the user's status actions and comments, made by
+      // the triggers before the rows above were scrubbed, so remove the user from those too.
+      SQL"""UPDATE events SET user_id = NULL
+            WHERE user_id = (SELECT id FROM users WHERE osm_id = $osmId)""".executeUpdate()
     }
   }
 
