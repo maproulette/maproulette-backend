@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            coalesce(c.deleted, false) OR coalesce(p.deleted, false) AS \"deleted!\",\n            (SELECT r.role FROM challenge_roles($1) r WHERE r.challenge_id = $2) AS role,\n            EXISTS (\n                SELECT FROM grants\n                WHERE grantee_type = 5 AND grantee_id = $1\n                  AND role = -1 AND object_type = 0 AND object_id = 0\n            ) AS \"superuser!\"\n        FROM challenges c\n        JOIN projects p ON p.id = c.parent_id\n        WHERE c.id = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "role",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "superuser!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "fd0bb0ed78a135e144b690c0be8751fe7943a3e6f0ca220c5c38f50fad694913"
+}

@@ -36,9 +36,10 @@ impl Fixture {
             .unwrap()
     }
 
+    /// The user's granted role on the challenge.
     async fn role(&self) -> Option<Role> {
         match self.access(self.challenge).await {
-            ChallengeAccess::Role(role) => role,
+            ChallengeAccess::Found { granted, .. } => granted,
             ChallengeAccess::NotFound => panic!("challenge not found"),
         }
     }
@@ -86,10 +87,30 @@ async fn no_grants_is_no_role() {
 }
 
 #[tokio::test]
-async fn superuser_has_every_challenge() {
+async fn superuser_is_separate_from_granted_roles() {
     let f = Fixture::new().await;
     f.app.make_superuser(f.user).await;
-    assert_eq!(f.role().await, Some(Role::SuperUser));
+    f.grant(
+        Grantee::User(f.user),
+        Role::Read,
+        Object::Challenge(f.challenge),
+    )
+    .await;
+    let other = f.app.challenge(f.project).await;
+    assert_eq!(
+        f.access(f.challenge).await,
+        ChallengeAccess::Found {
+            granted: Some(Role::Read),
+            superuser: true
+        }
+    );
+    assert_eq!(
+        f.access(other).await,
+        ChallengeAccess::Found {
+            granted: None,
+            superuser: true
+        }
+    );
 }
 
 #[tokio::test]

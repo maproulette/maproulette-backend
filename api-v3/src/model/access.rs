@@ -23,8 +23,13 @@ pub enum ChallengeAccess {
     /// No such challenge, or it or its project is deleted. Callers respond 404
     /// whatever the user's role.
     NotFound,
-    /// The challenge exists, and this is the user's role on it, if any.
-    Role(Option<Role>),
+    /// The challenge exists; `granted` is the strongest role the user has on it (if any).
+    /// Superusers are treated as normal users here, to avoid their list endpoints always
+    /// showing every challenge. (See also `authz::effective_role`)
+    Found {
+        granted: Option<Role>,
+        superuser: bool,
+    },
 }
 
 /// What a token may be used for. A session may do anything its user's role

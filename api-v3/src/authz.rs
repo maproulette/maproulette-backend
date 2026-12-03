@@ -6,13 +6,25 @@ use crate::auth::{Principal, Via};
 use crate::error::Error;
 use crate::model::{ChallengeAccess, Role, Scope};
 
+/// Returns the effective role that is used when a user acts on a challenge:
+/// this is whatever role they have been granted, unless they are a superuser.
+/// TODO: in the future we should make superuser status opt-in, like sudo,
+/// rather than having it apply to every request.
+fn effective_role(granted: Option<Role>, superuser: bool) -> Option<Role> {
+    if superuser {
+        Some(Role::SuperUser)
+    } else {
+        granted
+    }
+}
+
 /// Is this user allowed to replace the set of tasks in the given challenge?
 pub fn upload_tasks(p: &Principal, access: ChallengeAccess) -> Result<(), Error> {
-    let ChallengeAccess::Role(role) = access else {
+    let ChallengeAccess::Found { granted, superuser } = access else {
         return Err(Error::NotFound);
     };
     p.require_scope(Scope::ChallengesWrite)?;
-    match role {
+    match effective_role(granted, superuser) {
         Some(role) if role.satisfies(Role::Write) => Ok(()),
         _ => Err(Error::Forbidden(
             "Uploading tasks needs write access to the challenge",
@@ -67,23 +79,46 @@ mod tests {
         }
     }
 
+    /// Access to a challenge with this granted role, for a user who isn't a superuser.
+    fn granted(role: Option<Role>) -> ChallengeAccess {
+        ChallengeAccess::Found {
+            granted: role,
+            superuser: false,
+        }
+    }
+
+    /// Access to a challenge for a superuser with no role granted on it.
+    fn superuser() -> ChallengeAccess {
+        ChallengeAccess::Found {
+            granted: None,
+            superuser: true,
+        }
+    }
+
     #[test]
     fn upload_tasks_needs_write_and_the_scope() {
-        use ChallengeAccess::{NotFound, Role as R};
+        use ChallengeAccess::NotFound;
         let write = [Scope::ChallengesWrite];
+        let read = [Scope::ChallengesRead];
         let cases = [
             (session(), NotFound, "not found"),
-            (session(), R(None), "forbidden"),
-            (session(), R(Some(Role::Read)), "forbidden"),
-            (session(), R(Some(Role::Write)), "allowed"),
-            (session(), R(Some(Role::Admin)), "allowed"),
-            (session(), R(Some(Role::Owner)), "allowed"),
-            (session(), R(Some(Role::SuperUser)), "allowed"),
-            (token(&write), R(Some(Role::Write)), "allowed"),
-            (token(&write), R(Some(Role::Read)), "forbidden"),
+            (session(), granted(None), "forbidden"),
+            (session(), granted(Some(Role::Read)), "forbidden"),
+            (session(), granted(Some(Role::Write)), "allowed"),
+            (session(), granted(Some(Role::Admin)), "allowed"),
+            (session(), granted(Some(Role::Owner)), "allowed"),
+            (session(), superuser(), "allowed"),
+            (token(&write), granted(Some(Role::Write)), "allowed"),
+            (token(&write), granted(Some(Role::Read)), "forbidden"),
+            (token(&write), superuser(), "allowed"),
             (token(&write), NotFound, "not found"),
-            (token(&[]), R(Some(Role::SuperUser)), "insufficient scope"),
-            (token(&[]), R(None), "insufficient scope"),
+            (
+                token(&read),
+                granted(Some(Role::Owner)),
+                "insufficient scope",
+            ),
+            (token(&[]), superuser(), "insufficient scope"),
+            (token(&[]), granted(None), "insufficient scope"),
             (token(&[]), NotFound, "not found"),
         ];
         for (principal, access, expected) in cases {
