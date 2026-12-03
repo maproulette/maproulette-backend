@@ -353,6 +353,30 @@ async fn updates_the_challenge() {
 }
 
 #[tokio::test]
+async fn records_an_event() {
+    let f = Fixture::new().await;
+    f.task("old", CREATED, stored(feature("old"))).await;
+    f.ok(&[feature("a")]).await;
+    let events = sqlx::query!(
+        "SELECT user_id, task_id, type, data FROM events WHERE challenge_id = $1",
+        f.challenge.0
+    )
+    .map(|r| (r.user_id, r.task_id, r.r#type, r.data))
+    .fetch_all(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        events,
+        [(
+            Some(f.user.id.0),
+            None,
+            "tasks_uploaded".into(),
+            Some(counts(1, 0, 0, 0, 1, 1))
+        )]
+    );
+}
+
+#[tokio::test]
 async fn cant_complete_tasks_count_as_done() {
     let f = Fixture::new().await;
     f.task("a", TOO_HARD, stored(feature("a"))).await;

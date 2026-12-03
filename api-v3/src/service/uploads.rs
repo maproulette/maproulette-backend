@@ -2,7 +2,7 @@ use sqlx::PgConnection;
 
 use crate::db;
 use crate::db::uploads::Spool;
-use crate::model::{ChallengeId, CooperativeType, InvalidTask, UploadCounts};
+use crate::model::{ChallengeId, CooperativeType, InvalidTask, UploadCounts, UserId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum UploadError {
@@ -43,6 +43,7 @@ async fn validate(conn: &mut PgConnection, max_errors: usize) -> Result<(), Uplo
 pub async fn apply(
     conn: &mut PgConnection,
     challenge: ChallengeId,
+    user: UserId,
     spool: Spool,
     cooperative: Option<CooperativeType>,
     max_errors: usize,
@@ -65,12 +66,14 @@ pub async fn apply(
     let closed = db::uploads::close(conn, challenge).await?;
     let created = db::uploads::insert(conn, challenge, target.default_priority).await?;
     let open_tasks = db::challenges::finish_upload(&mut *conn, challenge, cooperative).await?;
-    Ok(UploadCounts {
+    let counts = UploadCounts {
         created,
         updated,
         unchanged: staged - created - updated - reopened,
         reopened,
         closed,
         open_tasks,
-    })
+    };
+    db::events::tasks_uploaded(&mut *conn, challenge, user, &counts).await?;
+    Ok(counts)
 }

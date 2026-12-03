@@ -151,6 +151,7 @@ pub async fn upload(
     let counts = service::uploads::apply(
         &mut tx,
         id,
+        principal.user_id,
         received.spool,
         received.cooperative,
         MAX_ERRORS,

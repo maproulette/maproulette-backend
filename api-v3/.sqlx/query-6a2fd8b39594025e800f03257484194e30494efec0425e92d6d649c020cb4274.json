@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO events (challenge_id, user_id, type, data)\n        VALUES ($1, $2, 'tasks_uploaded', jsonb_build_object(\n            'created', $3::bigint, 'updated', $4::bigint, 'unchanged', $5::bigint,\n            'reopened', $6::bigint, 'closed', $7::bigint, 'open_tasks', $8::bigint\n        ))\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a2fd8b39594025e800f03257484194e30494efec0425e92d6d649c020cb4274"
+}
