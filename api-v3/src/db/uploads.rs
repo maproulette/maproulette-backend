@@ -176,7 +176,7 @@ pub async fn invalid_tasks(
 }
 
 /// Locks the challenge's tasks that the apply may change: those whose key is in the
-/// upload, and those that are open (status 0, 3 or 6). Records them in `upload_locked`.
+/// upload, and those that are open (status 0 or 3). Records them in `upload_locked`.
 pub async fn lock_tasks(
     conn: &mut PgConnection,
     challenge: ChallengeId,
@@ -188,7 +188,7 @@ pub async fn lock_tasks(
         "INSERT INTO upload_locked
         SELECT id FROM tasks
         WHERE parent_id = $1
-          AND (lower(name) IN (SELECT lower_key FROM upload_staged) OR status IN (0, 3, 6))
+          AND (lower(name) IN (SELECT lower_key FROM upload_staged) OR status IN (0, 3))
         ORDER BY id
         FOR NO KEY UPDATE",
     )
@@ -256,7 +256,7 @@ pub async fn close(conn: &mut PgConnection, challenge: ChallengeId) -> Result<u6
     Ok(sqlx::query(
         "UPDATE tasks t SET status = 9
         WHERE t.id IN (SELECT id FROM upload_locked)
-          AND t.parent_id = $1 AND t.status IN (0, 3, 6)
+          AND t.parent_id = $1 AND t.status IN (0, 3)
           AND NOT EXISTS (SELECT 1 FROM upload_staged s WHERE s.lower_key = lower(t.name))",
     )
     .persistent(false)

@@ -353,6 +353,16 @@ async fn updates_the_challenge() {
 }
 
 #[tokio::test]
+async fn cant_complete_tasks_count_as_done() {
+    let f = Fixture::new().await;
+    f.task("a", TOO_HARD, stored(feature("a"))).await;
+    assert_eq!(f.ok(&[feature("a")]).await, counts(0, 0, 1, 0, 0, 0));
+    assert_eq!(f.challenge_row().await.status, FINISHED);
+    assert_eq!(f.ok(&[]).await, counts(0, 0, 0, 0, 0, 0));
+    assert_eq!(f.statuses().await, [("a".into(), TOO_HARD)]);
+}
+
+#[tokio::test]
 async fn matches_uploaded_tasks_to_existing_ones() {
     let f = Fixture::new().await;
     // cases are (stored name, status, is unchanged, is in the upload, status afterwards)
@@ -361,8 +371,10 @@ async fn matches_uploaded_tasks_to_existing_ones() {
         ("open-changed", SKIPPED, false, true, SKIPPED),
         ("done-changed", FALSE_POSITIVE, false, true, FALSE_POSITIVE),
         ("closed-same", DISABLED, true, true, CREATED),
-        ("open-missing", TOO_HARD, true, false, DISABLED),
+        ("open-missing", CREATED, true, false, DISABLED),
         ("done-missing", FIXED, true, false, FIXED),
+        ("too-hard-changed", TOO_HARD, false, true, TOO_HARD),
+        ("too-hard-missing", TOO_HARD, true, false, TOO_HARD),
         ("closed-missing", DISABLED, true, false, DISABLED),
         // Keys match ignoring case, and the task takes the uploaded case.
         ("Case", CREATED, true, true, CREATED),
@@ -384,7 +396,7 @@ async fn matches_uploaded_tasks_to_existing_ones() {
     let add_instruction =
         "UPDATE tasks SET instruction = 'old' WHERE parent_id = $1 AND name = 'instructed'";
     f.app.exec(add_instruction, f.challenge.0.into()).await;
-    assert_eq!(f.ok(&upload).await, counts(1, 4, 1, 1, 1, 6));
+    assert_eq!(f.ok(&upload).await, counts(1, 5, 1, 1, 1, 6));
     let mut expected: Vec<(String, i32)> = cases
         .iter()
         .map(|&(name, _, _, _, after)| (name.to_lowercase(), after))

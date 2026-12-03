@@ -63,7 +63,7 @@ pub async fn finish_upload(
     let open = sqlx::query_scalar!(
         r#"
         WITH open AS (
-            SELECT count(*) AS n FROM tasks WHERE parent_id = $1 AND status IN (0, 3, 6)
+            SELECT count(*) AS n FROM tasks WHERE parent_id = $1 AND status IN (0, 3)
         )
         UPDATE challenges c SET
             last_task_refresh = now(),
