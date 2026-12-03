@@ -6,8 +6,6 @@ mod feature;
 mod health;
 mod me;
 mod ndjson;
-// The pagination helpers have no users until the list endpoints land.
-#[cfg_attr(not(test), expect(dead_code))]
 mod pagination;
 // `Patch` has no users until the challenge endpoints land.
 #[cfg_attr(not(test), expect(dead_code))]
@@ -43,8 +41,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 #[openapi(
     info(title = "MapRoulette API", version = "3"),
     servers((url = "/api/v3")),
-    // utoipa only collects schemas used in bodies, so ids used only as path parameters go here
-    components(schemas(crate::model::ChallengeId)),
+    // utoipa only collects schemas used in bodies, so types used only in paths and queries go here
+    components(schemas(crate::model::ChallengeId, challenges::RoleFilter)),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;
@@ -94,6 +92,7 @@ fn probes() -> OpenApiRouter<AppState> {
 /// cookie is ignored, and the request is treated as anonymous.)
 fn authenticated() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(challenges::list))
         .routes(routes!(challenges::get))
         .routes(routes!(me::me))
         .routes(routes!(tokens::list, tokens::create))

@@ -118,7 +118,8 @@ impl TestApp {
     pub async fn challenge(&self, project: ProjectId) -> ChallengeId {
         let owner = self.user().await;
         let id = sqlx::query_scalar!(
-            "INSERT INTO challenges (name, parent_id, owner_id) VALUES ('c', $1, $2) RETURNING id",
+            "INSERT INTO challenges (name, parent_id, owner_id) \
+             VALUES (gen_random_uuid()::text, $1, $2) RETURNING id",
             project.0,
             owner.osm_id.0,
         )

@@ -2,8 +2,8 @@ use sqlx::PgExecutor;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::model::{
-    Challenge, ChallengeId, CooperativeType, Difficulty, Owner, TaskCounts, UploadTarget, UserId,
-    Visibility,
+    Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, UploadTarget,
+    UserId, Visibility,
 };
 
 struct ChallengeRow {
@@ -18,7 +18,6 @@ struct ChallengeRow {
     public: bool,
     paused: bool,
     archived: bool,
-    inactive: bool,
     owner_id: Option<i32>,
     owner_name: Option<String>,
     open: i64,
@@ -35,6 +34,7 @@ struct ChallengeRow {
     created: PrimitiveDateTime,
     modified: PrimitiveDateTime,
     last_task_refresh: Option<OffsetDateTime>,
+    last_activity_at: Option<OffsetDateTime>,
 }
 
 impl From<ChallengeRow> for Challenge {
@@ -71,7 +71,6 @@ impl From<ChallengeRow> for Challenge {
             },
             paused: r.paused,
             archived: r.archived,
-            stale: r.inactive && !r.archived,
             owner,
             counts: TaskCounts {
                 open: r.open,
@@ -90,6 +89,7 @@ impl From<ChallengeRow> for Challenge {
             created_at: r.created.assume_utc(),
             modified_at: r.modified.assume_utc(),
             tasks_refreshed_at: r.last_task_refresh,
+            last_activity_at: r.last_activity_at,
         }
     }
 }
@@ -99,12 +99,22 @@ pub async fn get(
     db: impl PgExecutor<'_>,
     id: ChallengeId,
 ) -> Result<Option<Challenge>, sqlx::Error> {
+    Ok(by_ids(db, &[id]).await?.pop())
+}
+
+/// Fetch the challenges with these ids, in no particular order. Leaves out ids that don't exist,
+/// and challenges that were deleted or are in a deleted project.
+pub async fn by_ids(
+    db: impl PgExecutor<'_>,
+    ids: &[ChallengeId],
+) -> Result<Vec<Challenge>, sqlx::Error> {
+    let ids: Vec<i32> = ids.iter().map(|id| id.0).collect();
     // Notes:
     // - counts come from v2's completion_metrics
     // - Status 7 (answered) and 8 (validated) count as fixed, like they do in the events table
-    // - a challenge is inactive if it has not been mapped or had tasks rebuilt in 6 months
-    //   (we sort events by xid which is indexed, and close enough to chronological)
-    let row = sqlx::query_as!(
+    // - last activity is the newest mapper event by xid, which is indexed and close enough to
+    //   chronological
+    let rows = sqlx::query_as!(
         ChallengeRow,
         r#"
         SELECT
@@ -118,16 +128,6 @@ pub async fn get(
             coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS "public!",
             c.paused,
             coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS "archived!",
-            greatest(
-                c.last_task_refresh,
-                c.created AT TIME ZONE 'UTC',
-                (
-                    SELECT e.at FROM events e
-                    WHERE e.challenge_id = c.id AND e.type IN ('resolved', 'skipped', 'commented')
-                    ORDER BY e.xid DESC, e.id DESC
-                    LIMIT 1
-                )
-            ) < now() - interval '6 months' AS "inactive!",
             u.id AS "owner_id?",
             u.name AS "owner_name?",
             coalesce((m ->> 'available')::bigint, 0) + coalesce((m ->> 'skipped')::bigint, 0)
@@ -146,18 +146,223 @@ pub async fn get(
             coalesce(c.cooperative_type, 0) AS "cooperative_type!",
             c.created AS "created!",
             c.modified AS "modified!",
-            c.last_task_refresh
+            c.last_task_refresh,
+            (
+                SELECT e.at FROM events e
+                WHERE e.challenge_id = c.id AND e.type IN ('resolved', 'skipped', 'commented')
+                ORDER BY e.xid DESC, e.id DESC
+                LIMIT 1
+            ) AS last_activity_at
         FROM challenges c
         JOIN projects p ON p.id = c.parent_id
         LEFT JOIN users u ON u.osm_id = p.owner_id
         CROSS JOIN LATERAL (SELECT c.completion_metrics AS m) metrics
-        WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
+        WHERE c.id = ANY($1) AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
         "#,
-        id.0,
+        &ids,
     )
-    .fetch_optional(db)
+    .fetch_all(db)
     .await?;
-    Ok(row.map(Challenge::from))
+    Ok(rows.into_iter().map(Challenge::from).collect())
+}
+
+/// Which challenges `list` returns.
+pub struct ChallengeFilter {
+    /// The user whose unlisted challenges are included, or None for only public challenges.
+    pub user: Option<UserId>,
+    /// Only challenges the user has been granted at least this role on.
+    pub role: Option<Role>,
+    pub visibility: Option<Visibility>,
+    pub archived: Option<bool>,
+    /// A text search query. Only challenges whose name matches every word are returned.
+    pub search: Option<String>,
+}
+
+/// A challenge's place in a list. Without a search, only `id` differs between challenges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Position {
+    /// The name is the search query, ignoring case.
+    pub exact: bool,
+    /// The name contains every word of the search, rather than close matches to some.
+    pub all_words: bool,
+    /// The mean trigram similarity of the search's words to the name.
+    pub score: f32,
+    pub id: ChallengeId,
+}
+
+/// Returns up to `limit` challenges that match `filter`, starting after `after`. They're in v2's
+/// search order: exact matches, then names with every word, then by score, then newest (highest
+/// id) first.
+pub async fn list(
+    db: impl PgExecutor<'_>,
+    filter: &ChallengeFilter,
+    after: Option<Position>,
+    limit: u32,
+) -> Result<Vec<Position>, sqlx::Error> {
+    let search = filter
+        .search
+        .as_deref()
+        .map(Search::new)
+        .unwrap_or_default();
+    // Notes:
+    // - only the anchor ($9, $10) can use the trigram index, so it picks the candidates and the
+    //   per-word checks filter them. Any match has to match the anchor too, so nothing is missed.
+    // - every page ranks and sorts all matching challenges, since the ranking columns are computed
+    let rows = sqlx::query!(
+        r#"
+        SELECT id AS "id!", exact AS "exact!", all_words AS "all_words!", score AS "score!"
+        FROM (
+            SELECT
+                c.id,
+                $5::text IS NOT NULL AND lower(c.name) = lower($5) AS exact,
+                $5::text IS NULL
+                    OR (SELECT coalesce(bool_and(c.name ILIKE p), true) FROM unnest($8::text[]) p)
+                    AS all_words,
+                CASE WHEN $5::text IS NULL THEN 0 ELSE coalesce(
+                    (SELECT avg(word_similarity(w, c.name)) FROM unnest($6::text[]) w), 0
+                ) END::real AS score
+            FROM challenges c
+            JOIN projects p ON p.id = c.parent_id
+            LEFT JOIN challenge_roles($1) r ON r.challenge_id = c.id
+            CROSS JOIN LATERAL (
+                SELECT coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS public
+            ) v
+            WHERE NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
+              AND (v.public OR r.role IS NOT NULL)
+              AND ($2::int IS NULL OR r.role <= $2)
+              AND ($3::bool IS NULL OR v.public = $3)
+              AND ($4::bool IS NULL
+                   OR (coalesce(c.is_archived, false) AND c.system_archived_at IS NULL) = $4)
+              AND ($9::text IS NULL OR c.name ILIKE $10 OR $9 <% c.name)
+              AND (SELECT coalesce(bool_and(c.name ILIKE p OR w <% c.name), true)
+                   FROM unnest($7::text[], $8::text[]) AS f(w, p))
+              AND (SELECT coalesce(bool_and(c.name ILIKE p), true) FROM unnest($11::text[]) p)
+              AND (SELECT coalesce(bool_and(c.name ~* re), true) FROM unnest($12::text[]) re)
+        ) matches
+        WHERE $13::bool IS NULL
+           OR (NOT exact, NOT all_words, -score, -id) > (NOT $13, NOT $14, -$15::real, -$16::int)
+        ORDER BY exact DESC, all_words DESC, score DESC, id DESC
+        LIMIT $17
+        "#,
+        filter.user.map(|u| u.0),
+        filter.role.map(rank),
+        filter.visibility.map(|v| v == Visibility::Public),
+        filter.archived,
+        filter.search.as_deref(),
+        &search.words,
+        &search.fuzzy,
+        &search.fuzzy_patterns,
+        search.anchor.as_ref().map(|(word, _)| word.as_str()),
+        search.anchor.as_ref().map(|(_, pattern)| pattern.as_str()),
+        &search.exact_patterns,
+        &search.prefixes,
+        after.map(|a| a.exact),
+        after.map(|a| a.all_words),
+        after.map(|a| a.score),
+        after.map(|a| a.id.0),
+        i64::from(limit),
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| Position {
+            exact: r.exact,
+            all_words: r.all_words,
+            score: r.score,
+            id: ChallengeId(r.id),
+        })
+        .collect())
+}
+
+/// A text search query, split into words. A challenge matches if its name
+/// matches every word, in any order, ignoring case.
+#[derive(Debug, Default, PartialEq)]
+struct Search {
+    /// Every word, for scoring.
+    words: Vec<String>,
+    /// Words that match if they appear in the name or are a close trigram match to part of it.
+    fuzzy: Vec<String>,
+    /// ILIKE patterns for `fuzzy`, in the same order.
+    fuzzy_patterns: Vec<String>,
+    /// The longest fuzzy word and its pattern, which the trigram index looks up.
+    anchor: Option<(String, String)>,
+    /// ILIKE patterns for one- and two-letter words in scripts written without spaces, which
+    /// have to appear in the name.
+    exact_patterns: Vec<String>,
+    /// Regexes for other one- and two-letter words, which have to start a word in the name.
+    prefixes: Vec<String>,
+}
+
+impl Search {
+    /// At most this many words count, since each adds work to the query.
+    const MAX_WORDS: usize = 10;
+
+    fn new(query: &str) -> Search {
+        let mut search = Search::default();
+        for word in query.split_whitespace().take(Search::MAX_WORDS) {
+            search.words.push(word.to_owned());
+            let short = word.chars().count() <= 2;
+            if short && word.chars().any(unspaced) {
+                search.exact_patterns.push(like_pattern(word));
+            } else if short {
+                let escaped: String = word
+                    .chars()
+                    .flat_map(|c| [(c.is_ascii_punctuation()).then_some('\\'), Some(c)])
+                    .flatten()
+                    .collect();
+                search.prefixes.push(format!("\\m{escaped}"));
+            } else {
+                search.fuzzy.push(word.to_owned());
+                search.fuzzy_patterns.push(like_pattern(word));
+            }
+        }
+        search.anchor = search
+            .fuzzy
+            .iter()
+            .zip(&search.fuzzy_patterns)
+            .max_by_key(|(word, _)| word.chars().count())
+            .map(|(word, pattern)| (word.clone(), pattern.clone()));
+        search
+    }
+}
+
+/// An ILIKE pattern that matches names containing `word`.
+fn like_pattern(word: &str) -> String {
+    let escaped = word
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+/// Whether `c` is in a script written without spaces between words
+/// (so we shouldn't try to word-split the search query at spaces)
+fn unspaced(c: char) -> bool {
+    matches!(c as u32,
+        0x0E00..=0x0EFF // Thai, Lao
+        | 0x1000..=0x109F // Myanmar
+        | 0x1100..=0x11FF // Hangul jamo
+        | 0x1780..=0x17FF // Khmer
+        | 0x3040..=0x30FF // hiragana, katakana
+        | 0x3130..=0x318F // Hangul compatibility jamo
+        | 0x31F0..=0x31FF // katakana extensions
+        | 0x3400..=0x4DBF // CJK extension A
+        | 0x4E00..=0x9FFF // CJK
+        | 0xAC00..=0xD7AF // Hangul syllables
+        | 0xF900..=0xFAFF // CJK compatibility
+        | 0x20000..=0x2FA1F // CJK extensions B and later
+    )
+}
+
+fn rank(role: Role) -> i32 {
+    match role {
+        Role::SuperUser => -1,
+        Role::Owner => 0,
+        Role::Admin => 1,
+        Role::Write => 2,
+        Role::Read => 3,
+    }
 }
 
 /// We use a two-key advisory lock to serialize overlapping uploads to any
@@ -253,4 +458,36 @@ pub async fn finish_upload(
     .fetch_one(db)
     .await?;
     Ok(open as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_searches_into_kinds_of_word() {
+        let s = Search::new("  Sidewalk gaps a1 C. 東京 x%_ ");
+        assert_eq!(s.words, ["Sidewalk", "gaps", "a1", "C.", "東京", "x%_"]);
+        assert_eq!(s.fuzzy, ["Sidewalk", "gaps", "x%_"]);
+        assert_eq!(s.fuzzy_patterns, ["%Sidewalk%", "%gaps%", "%x\\%\\_%"]);
+        assert_eq!(
+            s.anchor,
+            Some(("Sidewalk".to_owned(), "%Sidewalk%".to_owned()))
+        );
+        assert_eq!(s.exact_patterns, ["%東京%"]);
+        assert_eq!(s.prefixes, ["\\ma1", "\\mC\\."]);
+    }
+
+    #[test]
+    fn short_searches_have_no_anchor() {
+        let s = Search::new("of a");
+        assert_eq!(s.anchor, None);
+        assert_eq!(s.prefixes, ["\\mof", "\\ma"]);
+    }
+
+    #[test]
+    fn counts_at_most_ten_words() {
+        let s = Search::new(&"word ".repeat(20));
+        assert_eq!(s.words.len(), 10);
+    }
 }

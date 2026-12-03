@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO events (challenge_id, task_id, type, at, resolution, comment_id) VALUES ($1, $2, $3, $4::text::timestamptz, CASE WHEN $3 = 'resolved' THEN 'fixed' END, CASE WHEN $3 = 'commented' THEN 1 END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "be757a30f277e604a7cc9c3cda0175a72faa22de951bb38c3f0e28395330d049"
+}

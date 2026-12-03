@@ -1,17 +1,25 @@
-//! Challenges: `GET /challenges/:id`.
+//! Challenges: `GET /challenges` and `GET /challenges/:id`.
+
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::State;
-use serde::Serialize;
+use axum::response::IntoResponse;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
-use super::extract::Path;
+use super::extract::{Path, Query};
+use super::pagination::{Cursor, Limit, Page};
 use crate::AppState;
+use crate::auth::{Principal, public_cache};
+use crate::authz;
 use crate::db;
-use crate::error::{Error, Problem};
+use crate::db::challenges::{ChallengeFilter, Position};
+use crate::error::{Error, FieldError, Problem};
 use crate::model::{
-    Challenge, ChallengeId, CooperativeType, Difficulty, Owner, TaskCounts, UserId, Visibility,
+    Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, UserId,
+    Visibility,
 };
 
 #[derive(Serialize, ToSchema)]
@@ -43,8 +51,6 @@ pub struct ChallengeDto {
     archived: bool,
     /// Whether the challenge has tasks, none of them is open, and it isn't archived.
     complete: bool,
-    /// Whether the challenge has had no upload and no mapper activity for 6 months.
-    stale: bool,
     /// Who the challenge belongs to.
     #[schema(required = true)]
     owner: Option<OwnerDto>,
@@ -66,6 +72,11 @@ pub struct ChallengeDto {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     tasks_refreshed_at: Option<OffsetDateTime>,
+    /// When someone last resolved, skipped or commented on one of its tasks, or commented on
+    /// the challenge. Null if nobody has.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    last_activity_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -115,7 +126,6 @@ impl From<Challenge> for ChallengeDto {
             visibility: c.visibility,
             paused: c.paused,
             archived: c.archived,
-            stale: c.stale,
             owner: c
                 .owner
                 .map(|Owner::User { id, name }| OwnerDto::User { id, name }),
@@ -128,6 +138,7 @@ impl From<Challenge> for ChallengeDto {
             created_at: c.created_at,
             modified_at: c.modified_at,
             tasks_refreshed_at: c.tasks_refreshed_at,
+            last_activity_at: c.last_activity_at,
         }
     }
 }
@@ -164,9 +175,120 @@ impl From<TaskCounts> for CountsDto {
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<ChallengeId>,
-) -> Result<Json<ChallengeDto>, Error> {
+) -> Result<impl IntoResponse, Error> {
     let challenge = db::challenges::get(&state.db, id)
         .await?
         .ok_or(Error::NotFound)?;
-    Ok(Json(challenge.into()))
+    Ok((public_cache(), Json(ChallengeDto::from(challenge))))
+}
+
+/// The roles `role=` can ask for.
+#[derive(Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoleFilter {
+    Read,
+    Write,
+    Admin,
+}
+
+impl From<RoleFilter> for Role {
+    fn from(r: RoleFilter) -> Role {
+        match r {
+            RoleFilter::Read => Role::Read,
+            RoleFilter::Write => Role::Write,
+            RoleFilter::Admin => Role::Admin,
+        }
+    }
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ListQuery {
+    /// Only return challenges the caller has been granted at least this role on.
+    role: Option<RoleFilter>,
+    /// Only return challenges with this visibility.
+    visibility: Option<Visibility>,
+    /// Only return archived challenges (`true`), or only unarchived ones (`false`).
+    archived: Option<bool>,
+    /// Search challenge names. Each word of the query has to appear in the name, or be a
+    /// close match to a word that appears. Order and case don't matter. Results are sorted
+    /// with the best matches first.
+    q: Option<String>,
+    #[param(value_type = Option<String>)]
+    cursor: Option<Cursor<(bool, bool, f32, i32)>>,
+    #[serde(default)]
+    #[param(value_type = Option<u32>, minimum = 1, maximum = 100, default = 50)]
+    limit: Limit<50, 100>,
+}
+
+/// Lists challenges. This returns public challenges and unlisted ones that the user
+/// has been granted a role on. They are returned newest first unless `q` is used, in
+/// which case the best matches are returned first.
+#[utoipa::path(
+    get,
+    path = "/challenges",
+    tag = "challenges",
+    security((), ("session" = []), ("bearer" = ["challenges:read"])),
+    params(ListQuery),
+    responses(
+        (status = 200, description = "A page of challenges", body = Page<ChallengeDto>),
+        (status = 401, description = "No credential with `role`, or an invalid token", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "A token without `challenges:read`, with `role`", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "An invalid query parameter", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    principal: Option<Principal>,
+    Query(query): Query<ListQuery>,
+) -> Result<impl IntoResponse, Error> {
+    let role = query.role.map(Role::from);
+    let user = authz::list_challenges(principal.as_ref(), role)?;
+    if query.q.as_deref().is_some_and(|q| q.trim().is_empty()) {
+        return Err(Error::Validation(vec![FieldError::parameter(
+            "q",
+            "must have at least one word",
+        )]));
+    }
+    let filter = ChallengeFilter {
+        user,
+        role,
+        visibility: query.visibility,
+        archived: query.archived,
+        search: query.q,
+    };
+    let after = query
+        .cursor
+        .map(|Cursor((exact, all_words, score, id))| Position {
+            exact,
+            all_words,
+            score,
+            id: ChallengeId(id),
+        });
+    let limit = query.limit.0;
+    let positions = db::challenges::list(&state.db, &filter, after, limit + 1).await?;
+    let page = Page::new(positions, limit, |p| {
+        (p.exact, p.all_words, p.score, p.id.0)
+    });
+    let ids: Vec<ChallengeId> = page.items.iter().map(|p| p.id).collect();
+    let mut challenges: HashMap<ChallengeId, Challenge> = db::challenges::by_ids(&state.db, &ids)
+        .await?
+        .into_iter()
+        .map(|c| (c.id, c))
+        .collect();
+    // a challenge deleted between the two queries is left out of the page
+    let mut items = Vec::new();
+    for id in ids {
+        if let Some(c) = challenges.remove(&id) {
+            items.push(ChallengeDto::from(c));
+        }
+    }
+    Ok((
+        public_cache(),
+        Json(Page {
+            items,
+            next_cursor: page.next_cursor,
+        }),
+    ))
 }

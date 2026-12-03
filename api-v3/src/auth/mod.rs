@@ -74,6 +74,10 @@ struct Auth(Option<Principal>);
 
 /// Middleware that resolves the request's principal, records it in the trace
 /// span, and sets `X-Auth` on the response.
+///
+/// It also sets the caching headers. Responses can differ by credential, so they all carry
+/// `Vary: Cookie, Authorization`. A handler may mark a response cacheable by anyone with
+/// `public_cache`, but a response to an authenticated request is always `private, no-cache`.
 pub async fn resolve(
     State(state): State<AppState>,
     mut req: Request,
@@ -93,10 +97,28 @@ pub async fn resolve(
     });
     req.extensions_mut().insert(Auth(principal));
     let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.append(
+        header::VARY,
+        HeaderValue::from_static("cookie, authorization"),
+    );
     if let Some(x_auth) = x_auth {
-        res.headers_mut().insert("x-auth", x_auth);
+        headers.insert("x-auth", x_auth);
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
     }
     Ok(res)
+}
+
+/// A `Cache-Control` header for a public resource that's okay to cache briefly.
+/// `resolve` replaces this on responses to authenticated requests, so they aren't cached.
+pub fn public_cache() -> [(header::HeaderName, HeaderValue); 1] {
+    [(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=60"),
+    )]
 }
 
 /// Defends session-authenticated requests against cross-site request forgery (CSRF).

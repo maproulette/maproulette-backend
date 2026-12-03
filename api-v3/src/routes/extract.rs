@@ -28,7 +28,6 @@ impl From<PathRejection> for Error {
 /// Query parameters, deserialized into `T`. If a parameter's value doesn't parse, the response
 /// is a 422 whose error names the parameter. Give query DTOs `#[serde(deny_unknown_fields)]`, so
 /// that an unknown parameter is rejected the same way.
-#[cfg_attr(not(test), expect(dead_code))]
 pub struct Query<T>(pub T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {

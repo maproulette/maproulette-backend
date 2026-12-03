@@ -4,7 +4,7 @@
 
 use crate::auth::{Principal, Via};
 use crate::error::Error;
-use crate::model::{ChallengeAccess, Role, Scope};
+use crate::model::{ChallengeAccess, Role, Scope, UserId};
 
 /// Returns the effective role that is used when a user acts on a challenge:
 /// this is whatever role they have been granted, unless they are a superuser.
@@ -29,6 +29,25 @@ pub fn upload_tasks(p: &Principal, access: ChallengeAccess) -> Result<(), Error>
         _ => Err(Error::Forbidden(
             "Uploading tasks needs write access to the challenge",
         )),
+    }
+}
+
+/// Returns the user whose granted roles apply when this caller lists challenges, or None if the
+/// list should hold only public challenges. Filtering by `role` needs a signed-in caller who
+/// can read challenges.
+pub fn list_challenges(p: Option<&Principal>, role: Option<Role>) -> Result<Option<UserId>, Error> {
+    match (p, role) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(Error::Unauthenticated),
+        // a token without the scope sees only public challenges, as if it were anonymous
+        (Some(p), None) => Ok(p
+            .require_scope(Scope::ChallengesRead)
+            .ok()
+            .map(|_| p.user_id)),
+        (Some(p), Some(_)) => {
+            p.require_scope(Scope::ChallengesRead)?;
+            Ok(Some(p.user_id))
+        }
     }
 }
 
@@ -128,6 +147,34 @@ mod tests {
                 "{principal:?} with {access:?}"
             );
         }
+    }
+
+    #[test]
+    fn listing_challenges_uses_roles_when_it_can() {
+        let me = Some(UserId(1));
+        let read = [Scope::ChallengesRead];
+        let write = [Scope::ChallengesWrite];
+        let editor = [];
+        assert_eq!(list_challenges(None, None).unwrap(), None);
+        assert!(matches!(
+            list_challenges(None, Some(Role::Read)),
+            Err(Error::Unauthenticated)
+        ));
+        assert_eq!(list_challenges(Some(&session()), None).unwrap(), me);
+        assert_eq!(
+            list_challenges(Some(&session()), Some(Role::Admin)).unwrap(),
+            me
+        );
+        assert_eq!(list_challenges(Some(&token(&read)), None).unwrap(), me);
+        assert_eq!(
+            list_challenges(Some(&token(&write)), Some(Role::Read)).unwrap(),
+            me
+        );
+        assert_eq!(list_challenges(Some(&token(&editor)), None).unwrap(), None);
+        assert!(matches!(
+            list_challenges(Some(&token(&editor)), Some(Role::Read)),
+            Err(Error::InsufficientScope(_))
+        ));
     }
 
     #[test]

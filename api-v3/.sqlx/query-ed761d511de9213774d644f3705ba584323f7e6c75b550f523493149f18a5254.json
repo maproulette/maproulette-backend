@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            c.id, c.name,\n            nullif(c.description, '') AS description,\n            nullif(c.instruction, '') AS instruction,\n            c.difficulty,\n            nullif(c.checkin_comment, '') AS changeset_comment,\n            nullif(c.checkin_source, '') AS changeset_source,\n            nullif(c.info_link, '') AS info_url,\n            coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS \"public!\",\n            c.paused,\n            coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS \"archived!\",\n            greatest(\n                c.last_task_refresh,\n                c.created AT TIME ZONE 'UTC',\n                (\n                    SELECT e.at FROM events e\n                    WHERE e.challenge_id = c.id AND e.type IN ('resolved', 'skipped', 'commented')\n                    ORDER BY e.xid DESC, e.id DESC\n                    LIMIT 1\n                )\n            ) < now() - interval '6 months' AS \"inactive!\",\n            u.id AS \"owner_id?\",\n            u.name AS \"owner_name?\",\n            coalesce((m ->> 'available')::bigint, 0) + coalesce((m ->> 'skipped')::bigint, 0)\n                AS \"open!\",\n            coalesce((m ->> 'deleted')::bigint, 0) + coalesce((m ->> 'disabled')::bigint, 0)\n                AS \"closed!\",\n            coalesce((m ->> 'fixed')::bigint, 0) + coalesce((m ->> 'answered')::bigint, 0)\n                + coalesce((m ->> 'validated')::bigint, 0) AS \"fixed!\",\n            coalesce((m ->> 'falsePositive')::bigint, 0) AS \"not_an_issue!\",\n            coalesce((m ->> 'alreadyFixed')::bigint, 0) AS \"already_fixed!\",\n            coalesce((m ->> 'tooHard')::bigint, 0) AS \"cant_complete!\",\n            ST_XMin(c.bounding) AS west,\n            ST_YMin(c.bounding) AS south,\n            ST_XMax(c.bounding) AS east,\n            ST_YMax(c.bounding) AS north,\n            coalesce(c.cooperative_type, 0) AS \"cooperative_type!\",\n            c.created AS \"created!\",\n            c.modified AS \"modified!\",\n            c.last_task_refresh\n        FROM challenges c\n        JOIN projects p ON p.id = c.parent_id\n        LEFT JOIN users u ON u.osm_id = p.owner_id\n        CROSS JOIN LATERAL (SELECT c.completion_metrics AS m) metrics\n        WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n        ",
+  "query": "\n        SELECT\n            c.id, c.name,\n            nullif(c.description, '') AS description,\n            nullif(c.instruction, '') AS instruction,\n            c.difficulty,\n            nullif(c.checkin_comment, '') AS changeset_comment,\n            nullif(c.checkin_source, '') AS changeset_source,\n            nullif(c.info_link, '') AS info_url,\n            coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS \"public!\",\n            c.paused,\n            coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS \"archived!\",\n            u.id AS \"owner_id?\",\n            u.name AS \"owner_name?\",\n            coalesce((m ->> 'available')::bigint, 0) + coalesce((m ->> 'skipped')::bigint, 0)\n                AS \"open!\",\n            coalesce((m ->> 'deleted')::bigint, 0) + coalesce((m ->> 'disabled')::bigint, 0)\n                AS \"closed!\",\n            coalesce((m ->> 'fixed')::bigint, 0) + coalesce((m ->> 'answered')::bigint, 0)\n                + coalesce((m ->> 'validated')::bigint, 0) AS \"fixed!\",\n            coalesce((m ->> 'falsePositive')::bigint, 0) AS \"not_an_issue!\",\n            coalesce((m ->> 'alreadyFixed')::bigint, 0) AS \"already_fixed!\",\n            coalesce((m ->> 'tooHard')::bigint, 0) AS \"cant_complete!\",\n            ST_XMin(c.bounding) AS west,\n            ST_YMin(c.bounding) AS south,\n            ST_XMax(c.bounding) AS east,\n            ST_YMax(c.bounding) AS north,\n            coalesce(c.cooperative_type, 0) AS \"cooperative_type!\",\n            c.created AS \"created!\",\n            c.modified AS \"modified!\",\n            c.last_task_refresh,\n            (\n                SELECT e.at FROM events e\n                WHERE e.challenge_id = c.id AND e.type IN ('resolved', 'skipped', 'commented')\n                ORDER BY e.xid DESC, e.id DESC\n                LIMIT 1\n            ) AS last_activity_at\n        FROM challenges c\n        JOIN projects p ON p.id = c.parent_id\n        LEFT JOIN users u ON u.osm_id = p.owner_id\n        CROSS JOIN LATERAL (SELECT c.completion_metrics AS m) metrics\n        WHERE c.id = ANY($1) AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n        ",
   "describe": {
     "columns": [
       {
@@ -91,12 +91,6 @@
       },
       {
         "ordinal": 11,
-        "name": "inactive!",
-        "type_info": "Bool",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 12,
         "name": "owner_id?",
         "type_info": "Int4",
         "origin": {
@@ -107,7 +101,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 12,
         "name": "owner_name?",
         "type_info": "Varchar",
         "origin": {
@@ -118,73 +112,73 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 13,
         "name": "open!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 15,
+        "ordinal": 14,
         "name": "closed!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 16,
+        "ordinal": 15,
         "name": "fixed!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 17,
+        "ordinal": 16,
         "name": "not_an_issue!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 18,
+        "ordinal": 17,
         "name": "already_fixed!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 19,
+        "ordinal": 18,
         "name": "cant_complete!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 20,
+        "ordinal": 19,
         "name": "west",
         "type_info": "Float8",
         "origin": "Expression"
       },
       {
-        "ordinal": 21,
+        "ordinal": 20,
         "name": "south",
         "type_info": "Float8",
         "origin": "Expression"
       },
       {
-        "ordinal": 22,
+        "ordinal": 21,
         "name": "east",
         "type_info": "Float8",
         "origin": "Expression"
       },
       {
-        "ordinal": 23,
+        "ordinal": 22,
         "name": "north",
         "type_info": "Float8",
         "origin": "Expression"
       },
       {
-        "ordinal": 24,
+        "ordinal": 23,
         "name": "cooperative_type!",
         "type_info": "Int4",
         "origin": "Expression"
       },
       {
-        "ordinal": 25,
+        "ordinal": 24,
         "name": "created!",
         "type_info": "Timestamp",
         "origin": {
@@ -195,7 +189,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 25,
         "name": "modified!",
         "type_info": "Timestamp",
         "origin": {
@@ -206,7 +200,7 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 26,
         "name": "last_task_refresh",
         "type_info": "Timestamptz",
         "origin": {
@@ -215,11 +209,17 @@
             "name": "last_task_refresh"
           }
         }
+      },
+      {
+        "ordinal": 27,
+        "name": "last_activity_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Int4Array"
       ]
     },
     "nullable": [
@@ -234,7 +234,6 @@
       null,
       false,
       null,
-      null,
       true,
       true,
       null,
@@ -250,8 +249,9 @@
       null,
       true,
       true,
-      true
+      true,
+      null
     ]
   },
-  "hash": "2042b588295d060a2d493a6c926c55751760da6bbc7672ffd10dbc097423fe62"
+  "hash": "ed761d511de9213774d644f3705ba584323f7e6c75b550f523493149f18a5254"
 }

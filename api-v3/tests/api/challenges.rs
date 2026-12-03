@@ -1,11 +1,12 @@
-//! Tests for `GET /challenges/:id`.
+//! Tests for `GET /challenges/:id` and `GET /challenges`.
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use maproulette::model::{ChallengeId, ProjectId};
+use maproulette::model::{ChallengeId, ProjectId, Role};
 
-use crate::utils::{TestApp, User, send};
+use crate::utils::play::now_ms;
+use crate::utils::{Grantee, Object, TestApp, TestResponse, User, send};
 
 struct Fixture {
     app: TestApp,
@@ -28,14 +29,11 @@ impl Fixture {
         .execute(&app.db)
         .await
         .unwrap();
-        sqlx::query!(
-            "UPDATE challenges SET enabled = true, created = now() - interval '1 day' \
-             WHERE id = $1",
-            challenge.0,
+        app.exec(
+            "UPDATE challenges SET enabled = true WHERE id = $1",
+            challenge.0.into(),
         )
-        .execute(&app.db)
-        .await
-        .unwrap();
+        .await;
         Fixture {
             app,
             owner,
@@ -108,7 +106,6 @@ async fn translates_v2s_challenge() {
             "paused": false,
             "archived": false,
             "complete": false,
-            "stale": false,
             "owner": {"type": "user", "id": f.owner.id.0, "name": f.owner.name},
             // open = available + skipped, closed = deleted + disabled;
             // answered and validated count as fixed
@@ -125,6 +122,7 @@ async fn translates_v2s_challenge() {
             "created_at": null,
             "modified_at": null,
             "tasks_refreshed_at": "2026-11-01T00:00:00Z",
+            "last_activity_at": null,
         })
     );
 }
@@ -198,49 +196,35 @@ async fn complete_needs_tasks_and_none_open() {
 }
 
 #[tokio::test]
-async fn stale_after_six_months_without_uploads_or_mapping() {
+async fn last_activity_is_the_newest_mapper_event() {
     let f = Fixture::new().await;
-    f.update("UPDATE challenges SET created = now() - interval '7 months' WHERE id = $1")
-        .await;
-    assert_eq!(f.get().await["stale"], true);
-
-    // an old upload doesn't count, a recent one does
-    f.update("UPDATE challenges SET last_task_refresh = now() - interval '7 months' WHERE id = $1")
-        .await;
-    assert_eq!(f.get().await["stale"], true);
-    f.update("UPDATE challenges SET last_task_refresh = now() WHERE id = $1")
-        .await;
-    assert_eq!(f.get().await["stale"], false);
-
-    // so does a mapper's recent activity, but not other events
-    f.update("UPDATE challenges SET last_task_refresh = now() - interval '7 months' WHERE id = $1")
-        .await;
-    f.update(
-        "INSERT INTO events (challenge_id, type, data) \
-         VALUES ($1, 'tasks_uploaded', '{}')",
-    )
-    .await;
-    assert_eq!(f.get().await["stale"], true);
     let task = f.app.task(f.challenge).await;
-    f.app
-        .exec(
-            "INSERT INTO events (challenge_id, task_id, type) \
-             SELECT parent_id, id, 'skipped' FROM tasks WHERE id = $1",
-            task.0.into(),
+    let event = async |kind: &str, at: &str| {
+        sqlx::query!(
+            "INSERT INTO events (challenge_id, task_id, type, at, resolution, comment_id) \
+             VALUES ($1, $2, $3, $4::text::timestamptz, \
+                     CASE WHEN $3 = 'resolved' THEN 'fixed' END, \
+                     CASE WHEN $3 = 'commented' THEN 1 END)",
+            f.challenge.0,
+            task.0,
+            kind,
+            at,
         )
-        .await;
-    assert_eq!(f.get().await["stale"], false);
-}
+        .execute(&f.app.db)
+        .await
+        .unwrap();
+    };
+    assert_eq!(f.get().await["last_activity_at"], Value::Null);
 
-#[tokio::test]
-async fn archived_challenges_arent_stale() {
-    let f = Fixture::new().await;
-    f.update(
-        "UPDATE challenges SET created = now() - interval '7 months', is_archived = true \
-         WHERE id = $1",
-    )
-    .await;
-    assert_eq!(f.get().await["stale"], false);
+    event("skipped", "2026-01-01T00:00:00Z").await;
+    event("resolved", "2026-02-01T00:00:00Z").await;
+    assert_eq!(f.get().await["last_activity_at"], "2026-02-01T00:00:00Z");
+    // closing and reopening are the author's doing, not a mapper's
+    event("closed", "2026-03-01T00:00:00Z").await;
+    event("reopened", "2026-03-01T00:00:00Z").await;
+    assert_eq!(f.get().await["last_activity_at"], "2026-02-01T00:00:00Z");
+    event("commented", "2026-04-01T00:00:00Z").await;
+    assert_eq!(f.get().await["last_activity_at"], "2026-04-01T00:00:00Z");
 }
 
 #[tokio::test]
@@ -251,4 +235,312 @@ async fn rejects_invalid_tokens() {
         .request(Method::GET, &format!("/api/v3/challenges/{}", f.challenge))
         .bearer_auth("mrt_not_a_real_token");
     assert_eq!(send(req).await.status, StatusCode::UNAUTHORIZED);
+}
+
+/// How a list request authenticates.
+enum Caller<'a> {
+    Anonymous,
+    Session(&'a User),
+    Token(&'a str),
+}
+
+async fn list(app: &TestApp, caller: Caller<'_>, query: &str) -> TestResponse {
+    let req = app.request(Method::GET, &format!("/api/v3/challenges{query}"));
+    let req = match caller {
+        Caller::Anonymous => req,
+        Caller::Session(user) => req.header(
+            "cookie",
+            format!("PLAY_SESSION={}", user.session_cookie(now_ms())),
+        ),
+        Caller::Token(token) => req.bearer_auth(token),
+    };
+    send(req).await
+}
+
+/// The ids on one page of a list. Panics if the request fails.
+async fn list_ids(app: &TestApp, caller: Caller<'_>, query: &str) -> Vec<i32> {
+    let res = list(app, caller, query).await;
+    assert_eq!(res.status, StatusCode::OK, "{query}: {}", res.json());
+    ids(&res.json())
+}
+
+fn ids(page: &Value) -> Vec<i32> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_i64().unwrap() as i32)
+        .collect()
+}
+
+/// A project that's enabled, so its enabled challenges are public.
+async fn public_project(app: &TestApp) -> ProjectId {
+    let project = app.project().await;
+    app.exec(
+        "UPDATE projects SET enabled = true WHERE id = $1",
+        project.0.into(),
+    )
+    .await;
+    project
+}
+
+/// A challenge in the project, enabled or not.
+async fn challenge(app: &TestApp, project: ProjectId, enabled: bool) -> ChallengeId {
+    let id = app.challenge(project).await;
+    sqlx::query!(
+        "UPDATE challenges SET enabled = $2 WHERE id = $1",
+        id.0,
+        enabled
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn lists_public_challenges_and_unlisted_ones_with_a_role() {
+    let app = TestApp::spawn().await;
+    let project = public_project(&app).await;
+    let public = challenge(&app, project, true).await;
+    let unlisted = challenge(&app, project, false).await;
+    let deleted = challenge(&app, project, true).await;
+    app.exec(
+        "UPDATE challenges SET deleted = true WHERE id = $1",
+        deleted.0.into(),
+    )
+    .await;
+    // enabled, but its project isn't
+    let hidden = app.project().await;
+    challenge(&app, hidden, true).await;
+
+    let user = app.user().await;
+    app.grant(
+        Grantee::User(user.id),
+        Role::Read,
+        Object::Challenge(unlisted),
+    )
+    .await;
+    let superuser = app.user().await;
+    app.make_superuser(superuser.id).await;
+    let (token, _) = app.credential(&user, "pat", &["challenges:write"]).await;
+
+    assert_eq!(list_ids(&app, Caller::Anonymous, "").await, [public.0]);
+    let both = [unlisted.0, public.0];
+    assert_eq!(list_ids(&app, Caller::Session(&user), "").await, both);
+    assert_eq!(
+        list_ids(&app, Caller::Token(token.as_str()), "").await,
+        both
+    );
+    assert_eq!(
+        list_ids(&app, Caller::Session(&superuser), "").await,
+        [public.0]
+    );
+}
+
+#[tokio::test]
+async fn role_filter_counts_only_granted_roles() {
+    let app = TestApp::spawn().await;
+    let mine = public_project(&app).await;
+    let a = challenge(&app, mine, true).await;
+    let b = challenge(&app, mine, false).await;
+    let other = public_project(&app).await;
+    let c = challenge(&app, other, true).await;
+    challenge(&app, other, true).await;
+
+    let user = app.user().await;
+    app.grant(Grantee::User(user.id), Role::Admin, Object::Project(mine))
+        .await;
+    app.grant(Grantee::User(user.id), Role::Read, Object::Challenge(c))
+        .await;
+    let superuser = app.user().await;
+    app.make_superuser(superuser.id).await;
+
+    let me = || Caller::Session(&user);
+    assert_eq!(list_ids(&app, me(), "?role=admin").await, [b.0, a.0]);
+    assert_eq!(list_ids(&app, me(), "?role=write").await, [b.0, a.0]);
+    assert_eq!(list_ids(&app, me(), "?role=read").await, [c.0, b.0, a.0]);
+    assert!(
+        list_ids(&app, Caller::Session(&superuser), "?role=read")
+            .await
+            .is_empty()
+    );
+    let res = list(&app, Caller::Anonymous, "?role=read").await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    let res = list(&app, me(), "?role=owner").await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn filters_by_visibility_and_archiving() {
+    let app = TestApp::spawn().await;
+    let project = public_project(&app).await;
+    let public = challenge(&app, project, true).await;
+    let unlisted = challenge(&app, project, false).await;
+    let archived = challenge(&app, project, true).await;
+    app.exec(
+        "UPDATE challenges SET is_archived = true WHERE id = $1",
+        archived.0.into(),
+    )
+    .await;
+    let stale = challenge(&app, project, true).await;
+    app.exec(
+        "UPDATE challenges SET is_archived = true, system_archived_at = now() WHERE id = $1",
+        stale.0.into(),
+    )
+    .await;
+    let user = app.user().await;
+    app.grant(Grantee::User(user.id), Role::Read, Object::Project(project))
+        .await;
+
+    let me = || Caller::Session(&user);
+    assert_eq!(
+        list_ids(&app, me(), "").await,
+        [stale.0, archived.0, unlisted.0, public.0]
+    );
+    assert_eq!(
+        list_ids(&app, me(), "?archived=false").await,
+        [stale.0, unlisted.0, public.0]
+    );
+    assert_eq!(
+        list_ids(&app, me(), "?visibility=public").await,
+        [stale.0, archived.0, public.0]
+    );
+    assert_eq!(
+        list_ids(&app, me(), "?visibility=unlisted").await,
+        [unlisted.0]
+    );
+    assert_eq!(list_ids(&app, me(), "?archived=true").await, [archived.0]);
+    assert_eq!(
+        list_ids(&app, me(), "?archived=false&visibility=public").await,
+        [stale.0, public.0]
+    );
+}
+
+#[tokio::test]
+async fn searches_names_word_by_word() {
+    let app = TestApp::spawn().await;
+    let project = public_project(&app).await;
+    let mut c = Vec::new();
+    for (name, description) in [
+        ("Roads", "Sidewalk gaps"),
+        ("Fix sidewalks", ""),
+        ("Sidewalk crossings", ""),
+        ("Crossings", ""),
+    ] {
+        let id = challenge(&app, project, true).await;
+        sqlx::query!(
+            "UPDATE challenges SET name = $2, description = $3 WHERE id = $1",
+            id.0,
+            name,
+            description,
+        )
+        .execute(&app.db)
+        .await
+        .unwrap();
+        c.push(id.0);
+    }
+    let search = async |q: &str| list_ids(&app, Caller::Anonymous, &format!("?q={q}")).await;
+    // descriptions aren't searched, and the whole word scores higher than part of one
+    assert_eq!(search("SIDEWALK").await, [c[2], c[1]]);
+    // words match in any order, and with typos
+    assert_eq!(search("crossings%20sidewalk").await, [c[2]]);
+    assert_eq!(search("sidewlk").await.len(), 2);
+    // an exact name comes first, then names with every word
+    assert_eq!(search("crossings").await, [c[3], c[2]]);
+    // short words have to start a word
+    assert_eq!(search("fi").await, [c[1]]);
+    assert!(search("ix").await.is_empty());
+
+    // paging continues through the ranking
+    let res = list(&app, Caller::Anonymous, "?q=crossings&limit=1").await;
+    assert_eq!(ids(&res.json()), [c[3]]);
+    let next = res.json()["next_cursor"].as_str().unwrap().to_owned();
+    let res = list(
+        &app,
+        Caller::Anonymous,
+        &format!("?q=crossings&limit=1&cursor={next}"),
+    )
+    .await;
+    assert_eq!(ids(&res.json()), [c[2]]);
+    assert_eq!(res.json()["next_cursor"], Value::Null);
+
+    for q in ["", "%20%20"] {
+        let res = list(&app, Caller::Anonymous, &format!("?q={q}")).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(res.json()["errors"][0]["parameter"], "q");
+    }
+}
+
+#[tokio::test]
+async fn pages_through_challenges() {
+    let app = TestApp::spawn().await;
+    let project = public_project(&app).await;
+    let mut expected = Vec::new();
+    for _ in 0..5 {
+        expected.push(challenge(&app, project, true).await.0);
+    }
+    expected.reverse();
+    let mut seen = Vec::new();
+    let mut query = "?limit=2".to_owned();
+    loop {
+        let res = list(&app, Caller::Anonymous, &query).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.json());
+        let page = res.json();
+        seen.extend(ids(&page));
+        match page["next_cursor"].as_str() {
+            Some(cursor) => query = format!("?limit=2&cursor={cursor}"),
+            None => break,
+        }
+    }
+    assert_eq!(seen, expected);
+
+    // items are the same as GET /challenges/:id returns
+    let page = list(&app, Caller::Anonymous, "?limit=1").await.json();
+    let one = app
+        .get(&format!("/api/v3/challenges/{}", expected[0]))
+        .await
+        .json();
+    assert_eq!(page["items"][0], one);
+
+    for (query, parameter) in [
+        ("?limit=0", "limit"),
+        ("?limit=101", "limit"),
+        ("?cursor=nonsense", "cursor"),
+        ("?sort=name", "sort"),
+    ] {
+        let res = list(&app, Caller::Anonymous, query).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+        assert_eq!(res.json()["errors"][0]["parameter"], parameter, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn only_anonymous_reads_are_publicly_cacheable() {
+    let f = Fixture::new().await;
+    let vary = |res: &TestResponse| -> String {
+        res.headers
+            .get_all("vary")
+            .iter()
+            .map(|v| v.to_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let path = format!("/{}", f.challenge);
+    for query in [path.as_str(), ""] {
+        let res = list(&f.app, Caller::Anonymous, query).await;
+        assert_eq!(res.status, StatusCode::OK, "{query}");
+        assert_eq!(res.header("cache-control"), "public, max-age=60", "{query}");
+        assert!(vary(&res).contains("cookie, authorization"), "{query}");
+
+        let res = list(&f.app, Caller::Session(&f.owner), query).await;
+        assert_eq!(res.status, StatusCode::OK, "{query}");
+        assert_eq!(res.header("cache-control"), "private, no-cache", "{query}");
+        assert!(vary(&res).contains("cookie, authorization"), "{query}");
+    }
+
+    // errors aren't cacheable
+    let res = list(&f.app, Caller::Anonymous, "/999999").await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert!(res.headers.get("cache-control").is_none());
 }

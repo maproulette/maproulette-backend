@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
@@ -17,7 +17,6 @@ pub struct Challenge {
     pub visibility: Visibility,
     pub paused: bool,
     pub archived: bool,
-    pub stale: bool,
     pub owner: Option<Owner>,
     pub counts: TaskCounts,
     pub bbox: Option<[f64; 4]>,
@@ -25,6 +24,7 @@ pub struct Challenge {
     pub created_at: OffsetDateTime,
     pub modified_at: OffsetDateTime,
     pub tasks_refreshed_at: Option<OffsetDateTime>,
+    pub last_activity_at: Option<OffsetDateTime>,
 }
 
 impl Challenge {
@@ -36,7 +36,7 @@ impl Challenge {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
     /// Discoverable in search and on the explore page

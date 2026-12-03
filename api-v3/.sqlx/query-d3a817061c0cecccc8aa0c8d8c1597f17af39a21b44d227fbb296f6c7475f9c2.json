@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id AS \"id!\", exact AS \"exact!\", all_words AS \"all_words!\", score AS \"score!\"\n        FROM (\n            SELECT\n                c.id,\n                $5::text IS NOT NULL AND lower(c.name) = lower($5) AS exact,\n                $5::text IS NULL\n                    OR (SELECT coalesce(bool_and(c.name ILIKE p), true) FROM unnest($8::text[]) p)\n                    AS all_words,\n                CASE WHEN $5::text IS NULL THEN 0 ELSE coalesce(\n                    (SELECT avg(word_similarity(w, c.name)) FROM unnest($6::text[]) w), 0\n                ) END::real AS score\n            FROM challenges c\n            JOIN projects p ON p.id = c.parent_id\n            LEFT JOIN challenge_roles($1) r ON r.challenge_id = c.id\n            CROSS JOIN LATERAL (\n                SELECT coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS public\n            ) v\n            WHERE NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n              AND (v.public OR r.role IS NOT NULL)\n              AND ($2::int IS NULL OR r.role <= $2)\n              AND ($3::bool IS NULL OR v.public = $3)\n              AND ($4::bool IS NULL\n                   OR (coalesce(c.is_archived, false) AND c.system_archived_at IS NULL) = $4)\n              AND ($9::text IS NULL OR c.name ILIKE $10 OR $9 <% c.name)\n              AND (SELECT coalesce(bool_and(c.name ILIKE p OR w <% c.name), true)\n                   FROM unnest($7::text[], $8::text[]) AS f(w, p))\n              AND (SELECT coalesce(bool_and(c.name ILIKE p), true) FROM unnest($11::text[]) p)\n              AND (SELECT coalesce(bool_and(c.name ~* re), true) FROM unnest($12::text[]) re)\n        ) matches\n        WHERE $13::bool IS NULL\n           OR (NOT exact, NOT all_words, -score, -id) > (NOT $13, NOT $14, -$15::real, -$16::int)\n        ORDER BY exact DESC, all_words DESC, score DESC, id DESC\n        LIMIT $17\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "exact!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "all_words!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "score!",
+        "type_info": "Float4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Bool",
+        "Bool",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Bool",
+        "Bool",
+        "Float4",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d3a817061c0cecccc8aa0c8d8c1597f17af39a21b44d227fbb296f6c7475f9c2"
+}
