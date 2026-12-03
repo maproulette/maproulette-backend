@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO status_actions (osm_user_id, project_id, challenge_id, task_id, old_status, status) SELECT $1, $2, $3, $4, o, s FROM unnest($5::int[], $6::int[]) AS u(o, s)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f556e68b0e68255180a129bdb5a93637657158d1936aeadfbc735cfd71996d6"
+}

@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT sa.old_status, sa.status, e.type AS \"event_type?\", e.resolution AS \"resolution?\"\n        FROM status_actions sa\n        LEFT JOIN events e ON e.source = 'status_actions' AND e.source_id = sa.id\n        WHERE sa.task_id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "old_status",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "status_actions",
+            "name": "old_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "status_actions",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "event_type?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "resolution?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "resolution"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "364fdf1d63ee77609591e1a5b4d1c4a8681506f73081c253e703d8964c8da8bb"
+}

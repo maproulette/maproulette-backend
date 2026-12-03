@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO status_actions (osm_user_id, project_id, challenge_id, task_id, old_status, status, created, started_at) VALUES ($1, $2, $3, $4, 0, 1, '2026-01-02 03:04:05', '2026-01-02 03:00:00'), (-1, $2, $3, $4, 1, 0, '2026-01-02 04:00:00', NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0e510faa9c343ae0ae926edf24547dd2042578ba8cea7c43fb7a85ad8c1ca4a0"
+}

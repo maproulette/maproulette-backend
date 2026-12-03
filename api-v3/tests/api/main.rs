@@ -6,6 +6,7 @@ mod auth;
 mod challenge_access;
 mod cors;
 mod db;
+mod events;
 mod health;
 mod routing;
 mod tokens;

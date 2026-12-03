@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use maproulette::auth::token::Token;
-use maproulette::model::{ChallengeId, CredentialId, OsmUserId, ProjectId, Role, UserId};
+use maproulette::model::{ChallengeId, CredentialId, OsmUserId, ProjectId, Role, TaskId, UserId};
 
 use super::{SECRET, TestApp, play};
 
@@ -126,6 +126,21 @@ impl TestApp {
         .await
         .unwrap();
         ChallengeId(id)
+    }
+
+    /// Inserts an open task in the challenge, at POINT(0 0).
+    pub async fn task(&self, challenge: ChallengeId) -> TaskId {
+        let id = sqlx::query_scalar!(
+            "INSERT INTO tasks (name, parent_id, instruction, status, geojson, geom, location) \
+             VALUES (gen_random_uuid()::text, $1, '', 0, '{}', \
+                     ST_SetSRID(ST_MakePoint(0, 0), 4326), ST_SetSRID(ST_MakePoint(0, 0), 4326)) \
+             RETURNING id",
+            challenge.0,
+        )
+        .fetch_one(&self.db)
+        .await
+        .unwrap();
+        TaskId(id)
     }
 
     /// Inserts a team (a `groups` row with v2's team `group_type`).

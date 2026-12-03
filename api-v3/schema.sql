@@ -596,6 +596,25 @@ $$;
 
 
 --
+-- Name: on_challenge_comments_inserted(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.on_challenge_comments_inserted() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+INSERT INTO events (at, challenge_id, user_id, type, comment_id, source, source_id)
+SELECT c.created AT TIME ZONE 'UTC', c.challenge_id, u.id, 'commented', c.id,
+'challenge_comments', c.id
+FROM new_rows c
+LEFT JOIN users u ON u.osm_id = c.osm_id
+ORDER BY c.id;
+RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: on_project_delete_update(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -609,6 +628,30 @@ ELSEIF new.deleted = false AND old.deleted = true THEN
 UPDATE challenges SET deleted = false WHERE parent_id = new.id;
 END IF;
 RETURN new;
+END
+$$;
+
+
+--
+-- Name: on_status_actions_inserted(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.on_status_actions_inserted() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+INSERT INTO events (at, challenge_id, task_id, user_id, type, resolution, started_at,
+source, source_id)
+SELECT sa.created AT TIME ZONE 'UTC', sa.challenge_id, sa.task_id, u.id, e.type,
+CASE WHEN e.type = 'resolved' THEN status_resolution(sa.status) END,
+CASE WHEN e.type IN ('resolved', 'skipped') THEN sa.started_at AT TIME ZONE 'UTC' END,
+'status_actions', sa.id
+FROM new_rows sa
+CROSS JOIN LATERAL (SELECT status_action_event_type(sa.old_status, sa.status) AS type) e
+LEFT JOIN users u ON u.osm_id = sa.osm_user_id
+WHERE e.type IS NOT NULL
+ORDER BY sa.id;
+RETURN NULL;
 END
 $$;
 
@@ -628,6 +671,25 @@ IF new.project_id IS NULL OR new.project_id = -1 THEN
 new.project_id := (SELECT parent_id FROM challenges WHERE id = new.challenge_id);
 END IF;
 RETURN new;
+END
+$$;
+
+
+--
+-- Name: on_task_comments_inserted(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.on_task_comments_inserted() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+INSERT INTO events (at, challenge_id, task_id, user_id, type, comment_id, source, source_id)
+SELECT c.created AT TIME ZONE 'UTC', c.challenge_id, c.task_id, u.id, 'commented', c.id,
+'task_comments', c.id
+FROM new_rows c
+LEFT JOIN users u ON u.osm_id = c.osm_id
+ORDER BY c.id;
+RETURN NULL;
 END
 $$;
 
@@ -973,6 +1035,40 @@ AND cx BETWEEN p_cx * 2 AND p_cx * 2 + 1
 AND cy BETWEEN p_cy * 2 AND p_cy * 2 + 1
 HAVING SUM(task_count) > 0;
 END;
+$$;
+
+
+--
+-- Name: status_action_event_type(integer, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.status_action_event_type(old_status integer, status integer) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    AS $$
+SELECT CASE
+WHEN status = 3 THEN 'skipped'
+WHEN old_status = status THEN NULL
+WHEN status IN (1, 2, 5, 6, 7) THEN 'resolved'
+WHEN status = 0 THEN 'reopened'
+WHEN status IN (4, 9) THEN 'closed'
+END
+$$;
+
+
+--
+-- Name: status_resolution(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.status_resolution(status integer) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    AS $$
+SELECT CASE status
+WHEN 1 THEN 'fixed'
+WHEN 2 THEN 'not_an_issue'
+WHEN 5 THEN 'already_fixed'
+WHEN 6 THEN 'cant_complete'
+WHEN 7 THEN 'fixed'
+END
 $$;
 
 
@@ -1789,6 +1885,53 @@ CREATE SEQUENCE public.credentials_id_seq
 --
 
 ALTER SEQUENCE public.credentials_id_seq OWNED BY public.credentials.id;
+
+
+--
+-- Name: events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.events (
+    id bigint NOT NULL,
+    xid xid8 DEFAULT pg_current_xact_id() NOT NULL,
+    at timestamp with time zone DEFAULT now() NOT NULL,
+    challenge_id integer NOT NULL,
+    task_id integer,
+    user_id integer,
+    type text NOT NULL,
+    resolution text,
+    started_at timestamp with time zone,
+    comment_id integer,
+    data jsonb,
+    source text,
+    source_id integer,
+    CONSTRAINT events_comment CHECK (((type = 'commented'::text) = (comment_id IS NOT NULL))),
+    CONSTRAINT events_resolution CHECK (((type = 'resolved'::text) = (resolution IS NOT NULL))),
+    CONSTRAINT events_resolution_value CHECK ((resolution = ANY (ARRAY['fixed'::text, 'not_an_issue'::text, 'already_fixed'::text, 'cant_complete'::text]))),
+    CONSTRAINT events_source CHECK ((((source IS NULL) = (source_id IS NULL)) AND (source = ANY (ARRAY['status_actions'::text, 'task_comments'::text, 'challenge_comments'::text])))),
+    CONSTRAINT events_started_at CHECK (((started_at IS NULL) OR (type = ANY (ARRAY['resolved'::text, 'skipped'::text, 'released'::text])))),
+    CONSTRAINT events_task CHECK (
+CASE type
+    WHEN 'commented'::text THEN true
+    WHEN 'tasks_uploaded'::text THEN (task_id IS NULL)
+    ELSE (task_id IS NOT NULL)
+END),
+    CONSTRAINT events_type CHECK ((type = ANY (ARRAY['resolved'::text, 'skipped'::text, 'commented'::text, 'released'::text, 'reopened'::text, 'closed'::text, 'tasks_uploaded'::text])))
+);
+
+
+--
+-- Name: events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -3246,6 +3389,14 @@ ALTER TABLE ONLY public.credentials
 
 
 --
+-- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: grants grants_grantee_id_grantee_type_role_object_id_object_type_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3713,6 +3864,41 @@ CREATE INDEX idx_completion_snapshots_cs_priority ON public.completion_snapshots
 --
 
 CREATE INDEX idx_credentials_user_id ON public.credentials USING btree (user_id);
+
+
+--
+-- Name: idx_events_challenge; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_events_challenge ON public.events USING btree (challenge_id, xid, id);
+
+
+--
+-- Name: idx_events_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_events_source ON public.events USING btree (source, source_id) WHERE (source IS NOT NULL);
+
+
+--
+-- Name: idx_events_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_events_task ON public.events USING btree (task_id, xid, id) WHERE (task_id IS NOT NULL);
+
+
+--
+-- Name: idx_events_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_events_user ON public.events USING btree (user_id, xid, id) WHERE (user_id IS NOT NULL);
+
+
+--
+-- Name: idx_events_xid_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_events_xid_id ON public.events USING btree (xid, id);
 
 
 --
@@ -4248,6 +4434,13 @@ CREATE INDEX idx_virtual_project_challenges_vp_project_id ON public.virtual_proj
 
 
 --
+-- Name: challenge_comments challenge_comments_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER challenge_comments_events AFTER INSERT ON public.challenge_comments REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.on_challenge_comments_inserted();
+
+
+--
 -- Name: challenges mark_dirty_on_challenge_change_trigger; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -4301,6 +4494,20 @@ CREATE TRIGGER on_tasks_updated_trigger AFTER UPDATE ON public.tasks REFERENCING
 --
 
 CREATE TRIGGER on_user_delete BEFORE DELETE ON public.users FOR EACH ROW EXECUTE FUNCTION public.on_user_delete();
+
+
+--
+-- Name: status_actions status_actions_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER status_actions_events AFTER INSERT ON public.status_actions REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.on_status_actions_inserted();
+
+
+--
+-- Name: task_comments task_comments_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER task_comments_events AFTER INSERT ON public.task_comments REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.on_task_comments_inserted();
 
 
 --
