@@ -1,10 +1,12 @@
 //! Request extractors whose rejections are `Error`s, so they render as problem documents like
-//! every other error. Handlers use these instead of axum's `Json` and `Path`, which reject with
-//! plain text.
+//! every other error. Handlers use these instead of axum's `Json`, `Path` and `Query`, which
+//! reject with plain text.
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{FromRequest, FromRequestParts};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
+use serde::de::DeserializeOwned;
 
 use crate::error::{Error, FieldError};
 
@@ -23,6 +25,32 @@ impl From<PathRejection> for Error {
     }
 }
 
+/// Query parameters, deserialized into `T`. If a parameter's value doesn't parse, the response
+/// is a 422 whose error names the parameter. Give query DTOs `#[serde(deny_unknown_fields)]`, so
+/// that an unknown parameter is rejected the same way.
+#[cfg_attr(not(test), expect(dead_code))]
+pub struct Query<T>(pub T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Query<T>, Error> {
+        let query = parts.uri.query().unwrap_or_default();
+        let params = serde_urlencoded::Deserializer::new(form_urlencoded::parse(query.as_bytes()));
+        serde_path_to_error::deserialize(params)
+            .map(Query)
+            .map_err(|e| {
+                let message = e.inner().to_string();
+                // missing and repeated parameters are reported at the root path, "."
+                let error = match e.path().to_string() {
+                    p if p == "." => FieldError::message(message),
+                    p => FieldError::parameter(p, message),
+                };
+                Error::Validation(vec![error])
+            })
+    }
+}
+
 /// A JSON request body. Needs `Content-Type: application/json` (or another `+json` type).
 /// Malformed JSON is a 400. JSON that doesn't fit `T` (a missing or unknown member, a wrong type)
 /// is a 422 whose message names the member.
@@ -34,7 +62,7 @@ impl From<JsonRejection> for Error {
     fn from(rejection: JsonRejection) -> Error {
         match rejection {
             JsonRejection::JsonDataError(e) => {
-                Error::Validation(vec![FieldError::body(e.body_text())])
+                Error::Validation(vec![FieldError::message(e.body_text())])
             }
             JsonRejection::JsonSyntaxError(e) => Error::BadRequest(e.body_text()),
             JsonRejection::MissingJsonContentType(_) => {
@@ -53,6 +81,8 @@ mod tests {
     use axum::extract::Request;
     use axum::http::header;
     use serde::Deserialize;
+
+    use crate::routes::pagination::Limit;
 
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -85,6 +115,76 @@ mod tests {
                 errors.into_iter().map(|e| (e.pointer, e.message)).collect()
             }
             other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Params {
+        kind: Option<Kind>,
+        archived: Option<bool>,
+        #[serde(default)]
+        limit: Limit<20, 100>,
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    #[serde(rename_all = "snake_case")]
+    enum Kind {
+        Public,
+        Unlisted,
+    }
+
+    async fn query(uri: &str) -> Result<Params, Error> {
+        let (mut parts, _) = Request::get(uri).body(()).unwrap().into_parts();
+        Query::<Params>::from_request_parts(&mut parts, &())
+            .await
+            .map(|q| q.0)
+    }
+
+    fn query_errors(result: Result<Params, Error>) -> Vec<(Option<String>, String)> {
+        match result {
+            Err(Error::Validation(errors)) => errors
+                .into_iter()
+                .map(|e| (e.parameter, e.message))
+                .collect(),
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn parses_query_parameters() {
+        let none = Params {
+            kind: None,
+            archived: None,
+            limit: Limit(20),
+        };
+        assert_eq!(query("/things").await.unwrap(), none);
+        assert_eq!(query("/things?").await.unwrap(), none);
+        assert_eq!(
+            query("/things?kind=unlisted&archived=true&limit=5")
+                .await
+                .unwrap(),
+            Params {
+                kind: Some(Kind::Unlisted),
+                archived: Some(true),
+                limit: Limit(5),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_query_parameters_are_validation_errors() {
+        for (uri, parameter) in [
+            ("/things?kind=private", "kind"),
+            ("/things?archived=yes", "archived"),
+            ("/things?limit=0", "limit"),
+            ("/things?limit=101", "limit"),
+            ("/things?limit=x", "limit"),
+            ("/things?color=red", "color"),
+        ] {
+            let errors = query_errors(query(uri).await);
+            assert_eq!(errors.len(), 1, "{uri}");
+            assert_eq!(errors[0].0.as_deref(), Some(parameter), "{uri}");
         }
     }
 

@@ -65,7 +65,7 @@ impl From<UploadError> for Error {
                     Some(t) => format!("cooperative work of type \"{}\"", t.name()),
                     None => "no cooperative work".to_owned(),
                 };
-                Error::Validation(vec![FieldError::body(format!(
+                Error::Validation(vec![FieldError::message(format!(
                     "the upload has {}, but the challenge's tasks have {}. A challenge's kind of \
                      cooperative work can't change once it has tasks",
                     describe(upload),

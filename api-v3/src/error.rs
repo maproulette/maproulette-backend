@@ -77,8 +77,7 @@ pub struct FieldError {
 }
 
 impl FieldError {
-    /// A problem with the request body whose location is described only in the message.
-    pub fn body(message: impl Into<String>) -> FieldError {
+    pub fn message(message: impl Into<String>) -> FieldError {
         FieldError {
             pointer: None,
             parameter: None,
@@ -91,19 +90,19 @@ impl FieldError {
     pub fn pointer(pointer: impl Into<String>, message: impl Into<String>) -> FieldError {
         FieldError {
             pointer: Some(pointer.into()),
-            ..FieldError::body(message)
+            ..FieldError::message(message)
         }
     }
 
     pub fn parameter(parameter: impl Into<String>, message: impl Into<String>) -> FieldError {
         FieldError {
             parameter: Some(parameter.into()),
-            ..FieldError::body(message)
+            ..FieldError::message(message)
         }
     }
 
-    /// A problem with one line of an NDJSON body, and with the member at `pointer` within it if
-    /// there is one.
+    /// A problem with one line of an NDJSON body, and with the member at
+    /// `pointer` within it if there is one.
     pub fn line(
         line: u64,
         key: Option<String>,
@@ -114,7 +113,7 @@ impl FieldError {
             line: Some(line),
             key,
             pointer,
-            ..FieldError::body(message)
+            ..FieldError::message(message)
         }
     }
 }

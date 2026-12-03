@@ -5,6 +5,9 @@ mod feature;
 mod health;
 mod me;
 mod ndjson;
+// The pagination helpers have no users until the list endpoints land.
+#[cfg_attr(not(test), expect(dead_code))]
+mod pagination;
 // `Patch` has no users until the challenge endpoints land.
 #[cfg_attr(not(test), expect(dead_code))]
 mod patch;
