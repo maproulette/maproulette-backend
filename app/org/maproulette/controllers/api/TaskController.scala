@@ -1019,7 +1019,7 @@ class TaskController @Inject() (
         case None    => throw new NotFoundException(s"Task with $taskId not found, unable to skip.")
       }
 
-      taskRepository.incrementSkipCount(taskId)
+      taskRepository.recordSkip(taskId, user.id)
 
       try {
         this.dal.unlockItem(user, task)

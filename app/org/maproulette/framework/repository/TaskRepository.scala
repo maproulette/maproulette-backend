@@ -15,6 +15,7 @@ import org.maproulette.framework.psql.Query
 import org.maproulette.framework.psql.filter.{BaseParameter, SQLParameter}
 import org.maproulette.framework.model.{User, Task}
 import org.maproulette.cache.CacheManager
+import org.maproulette.data.Actions
 import play.api.db.Database
 import play.api.libs.json._
 
@@ -94,17 +95,20 @@ class TaskRepository @Inject() (override val db: Database, config: Config)
   }
 
   /**
-    * Increment the skip_count on a task. Does NOT change the task's status
-    * or touch the lock record — callers should release the lock separately.
-    *
-    * @param taskId The id of the task being skipped
-    * @return The number of rows updated (0 or 1)
+    * Increment the skip count on a task, and record the skip in the events table.
+    * Skips aren't written to status_actions, so the trigger there wouldn't record
+    * them like it does for other actions. Call this before releasing the task lock,
+    * since the event's started_at comes from it.
     */
-  def incrementSkipCount(taskId: Long): Int = {
-    this.withMRConnection { implicit c =>
-      SQL("UPDATE tasks SET skip_count = skip_count + 1 WHERE id = {id}")
-        .on(Symbol("id") -> taskId)
-        .executeUpdate()
+  def recordSkip(taskId: Long, userId: Long): Unit = {
+    this.withMRTransaction { implicit c =>
+      SQL"UPDATE tasks SET skip_count = skip_count + 1 WHERE id = $taskId".executeUpdate()
+      SQL"""INSERT INTO events (challenge_id, task_id, user_id, type, started_at)
+            SELECT t.parent_id, t.id, $userId, 'skipped',
+                   (SELECT min(l.created) AT TIME ZONE 'UTC' FROM locked l
+                    WHERE l.item_type = ${Actions.ITEM_TYPE_TASK} AND l.user_id = $userId
+                      AND (l.item_id = t.id OR t.id = ANY(l.bundled_tasks)))
+            FROM tasks t WHERE t.id = $taskId""".execute()
     }
   }
 
