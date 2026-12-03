@@ -117,7 +117,7 @@ async fn project_grant_is_inherited() {
 }
 
 #[tokio::test]
-async fn challenge_role_wins_over_stronger_project_role() {
+async fn stronger_project_role_wins_over_challenge_role() {
     let f = Fixture::new().await;
     f.grant(
         Grantee::User(f.user),
@@ -131,11 +131,29 @@ async fn challenge_role_wins_over_stronger_project_role() {
         Object::Project(f.project),
     )
     .await;
-    assert_eq!(f.role().await, Some(Role::Read));
+    assert_eq!(f.role().await, Some(Role::Admin));
 }
 
 #[tokio::test]
-async fn challenge_team_role_wins_over_stronger_project_role() {
+async fn stronger_challenge_role_wins_over_project_role() {
+    let f = Fixture::new().await;
+    f.grant(
+        Grantee::User(f.user),
+        Role::Admin,
+        Object::Challenge(f.challenge),
+    )
+    .await;
+    f.grant(
+        Grantee::User(f.user),
+        Role::Read,
+        Object::Project(f.project),
+    )
+    .await;
+    assert_eq!(f.role().await, Some(Role::Admin));
+}
+
+#[tokio::test]
+async fn stronger_project_role_wins_over_challenge_team_role() {
     let f = Fixture::new().await;
     let team = f.join_team(TEAM_MANAGER).await;
     f.set_challenge_owner_team(team).await;
@@ -145,7 +163,7 @@ async fn challenge_team_role_wins_over_stronger_project_role() {
         Object::Project(f.project),
     )
     .await;
-    assert_eq!(f.role().await, Some(Role::Write));
+    assert_eq!(f.role().await, Some(Role::Admin));
 }
 
 #[tokio::test]

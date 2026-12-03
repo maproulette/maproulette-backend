@@ -107,6 +107,21 @@ class TeamAccessSpec(implicit val application: Application) extends FrameworkHel
     }
   }
 
+  "A challenge role weaker than the project role" should {
+    "not hide the project role" taggedAs TeamTag in {
+      val projectTeam = ownedTeam("strongest_project_team")
+      val project     = teamProject("strongest_project", ownerTeamId = Some(projectTeam.id))
+      val challenge   = challengeIn(project, "strongest_challenge")
+      joinTeam(projectTeam, TeamRole.ADMIN)
+      val challengeTeam = ownedTeam("strongest_challenge_team")
+      joinTeam(challengeTeam, TeamRole.MANAGER)
+      this.serviceManager.team
+        .addTeamToChallenge(challengeTeam.id, challenge.id, Grant.ROLE_WRITE_ACCESS, User.superUser)
+
+      permission.effectiveRole(challenge, fresh(teamUser)) mustEqual Some(Grant.ROLE_ADMIN)
+    }
+  }
+
   "An invitation not yet accepted" should {
     "confer nothing, even though the grant already exists" taggedAs TeamTag in {
       val team    = ownedTeam("invited_only")

@@ -213,8 +213,8 @@ class Permission @Inject() (
   /**
     * The strongest role a user holds on a challenge. Beyond the routes a
     * project has, a challenge can be reached through a grant on the challenge
-    * itself, and failing everything else it inherits whatever the user holds on
-    * the parent project.
+    * itself, and it inherits whatever the user holds on the parent project. A
+    * weaker role on the challenge never hides a stronger one on the project.
     *
     * @param challenge The challenge being reached for
     * @param user      The user reaching for it
@@ -235,15 +235,17 @@ class Permission @Inject() (
 
       val direct = (ownRoles ++ this.roleThroughTeams(teamIds, user)).reduceOption(_ min _)
 
-      // Inheritance from the project is the original model and still the way
-      // most people get in, so it is consulted last and only when needed.
-      direct.orElse(
-        this.dalManager
+      // nothing on the project can beat owner, so skip loading it
+      if (direct.contains(Grant.ROLE_OWNER)) {
+        direct
+      } else {
+        val inherited = this.dalManager
           .get()
           .challenge
           .retrieveRootObject(Right(challenge), user)
           .flatMap(parent => this.effectiveRole(parent, user))
-      )
+        (direct ++ inherited).reduceOption(_ min _)
+      }
     }
 
   /**

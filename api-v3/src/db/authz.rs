@@ -2,7 +2,8 @@ use sqlx::PgExecutor;
 
 use crate::model::{ChallengeAccess, ChallengeId, Role, UserId};
 
-/// The user's access to a challenge (mirror's v2's `Permission.effectiveRole`)
+/// The user's access to a challenge: the strongest role they hold on it, through a grant on the
+/// challenge, a team, or the parent project (like v2's `Permission.effectiveRole`).
 pub async fn challenge_access(
     db: impl PgExecutor<'_>,
     user_id: UserId,
@@ -68,7 +69,8 @@ pub async fn challenge_access(
                     WHERE grantee_type = 5 AND grantee_id = $1
                       AND role = -1 AND object_type = 0 AND object_id = 0
                 ) THEN -1
-                ELSE coalesce(
+                -- lower ranks are stronger, and least() ignores NULLs
+                ELSE least(
                     (SELECT min(role) FROM challenge_roles),
                     (SELECT min(role) FROM project_roles)
                 )
