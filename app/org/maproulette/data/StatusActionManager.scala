@@ -6,7 +6,7 @@ package org.maproulette.data
 
 import anorm.SqlParser.get
 import anorm._
-import java.sql.Timestamp
+import java.sql.{Connection, Timestamp}
 
 import javax.inject.Inject
 import org.joda.time.DateTime
@@ -20,8 +20,6 @@ import play.api.libs.json.JodaWrites._
 import play.api.libs.json.JodaReads._
 
 import scala.collection.mutable.ListBuffer
-import scala.concurrent.ExecutionContext.Implicits.global
-import scala.concurrent.Future
 
 /**
   * @author cuthbertm
@@ -155,29 +153,25 @@ class StatusActionManager @Inject() (config: Config, db: Database)(
     * @param user   The user set the task status
     * @param task   The task that is having it's status set
     * @param status The new updated status that was replaced
-    * @return
+    * @param c      The connection to use (so the task and status are updated in the same txn)
     */
   def setStatusAction(
       user: User,
       task: Task,
       status: Int,
       startedAt: Option[DateTime] = None
-  ): Future[Boolean] = {
-    Future {
-      val startDate = startedAt match {
-        case Some(d) => new Timestamp(d.getMillis())
-        case None    => null
-      }
-
-      db.withTransaction { implicit c =>
-        SQL"""INSERT INTO status_actions (osm_user_id, project_id, challenge_id,
-                                          task_id, old_status, status, started_at)
-                SELECT ${user.osmProfile.id}, parent_id, ${task.parent},
-                       ${task.id}, ${task.status}, $status, ${startDate}
-                FROM challenges WHERE id = ${task.parent}
-          """.execute()
-      }
+  )(implicit c: Connection): Unit = {
+    val startDate = startedAt match {
+      case Some(d) => new Timestamp(d.getMillis())
+      case None    => null
     }
+
+    SQL"""INSERT INTO status_actions (osm_user_id, project_id, challenge_id,
+                                      task_id, old_status, status, started_at)
+            SELECT ${user.osmProfile.id}, parent_id, ${task.parent},
+                   ${task.id}, ${task.status}, $status, ${startDate}
+            FROM challenges WHERE id = ${task.parent}
+      """.execute()
   }
 
   /**

@@ -719,6 +719,8 @@ class TaskDAL @Inject() (
 
     var updatedRows  = 0
     val updatedTasks = scala.collection.mutable.ListBuffer[Task]()
+    val mappers =
+      tasks.map(task => task.id -> task.completedBy.flatMap(this.serviceManager.user.retrieve)).toMap
 
     this.withMRTransaction { implicit c =>
       for (task <- tasks) {
@@ -736,16 +738,16 @@ class TaskDAL @Inject() (
           )
         }
         updatedRows += rows
+        mappers(task.id).foreach { completer =>
+          this.manager.statusAction.setStatusAction(completer, task, status)
+        }
       }
     }
 
     for (task <- tasks) {
       val oldStatus = task.status.getOrElse(Task.STATUS_CREATED)
-      val mapper    = task.completedBy.flatMap(this.serviceManager.user.retrieve)
 
-      mapper.foreach { completer =>
-        this.manager.statusAction.setStatusAction(completer, task, status)
-
+      mappers(task.id).foreach { completer =>
         if (oldStatus != status) {
           this.serviceManager.userMetrics.rollbackUserScore(oldStatus, completer.id)
           this.serviceManager.userMetrics
