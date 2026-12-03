@@ -2,11 +2,15 @@
 //! every other error. Handlers use these instead of axum's `Json`, `Path` and `Query`, which
 //! reject with plain text.
 
+use std::fmt::Display;
+use std::str::FromStr;
+
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{FromRequest, FromRequestParts};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as _};
+use serde::{Deserialize, Deserializer};
 
 use crate::error::{Error, FieldError};
 
@@ -47,6 +51,35 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {
                 };
                 Error::Validation(vec![error])
             })
+    }
+}
+
+/// A query parameter holding a comma-separated list, like `?challenge_id=1,2,3`.
+///
+/// An empty parameter value like `?challenge_id=` or a malformed list like `?challenge_id=1,,2`
+/// results in a parse error.
+#[derive(Debug, PartialEq)]
+pub struct CommaSeparated<T>(pub Vec<T>);
+
+impl<T> Default for CommaSeparated<T> {
+    fn default() -> Self {
+        CommaSeparated(Vec::new())
+    }
+}
+
+impl<'de, T: FromStr> Deserialize<'de> for CommaSeparated<T>
+where
+    T::Err: Display,
+{
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?
+            .split(',')
+            .map(|item| {
+                item.parse()
+                    .map_err(|e| D::Error::custom(format!("{item:?}: {e}")))
+            })
+            .collect::<Result<_, _>>()
+            .map(CommaSeparated)
     }
 }
 
@@ -120,6 +153,8 @@ mod tests {
     #[derive(Debug, Deserialize, PartialEq)]
     #[serde(deny_unknown_fields)]
     struct Params {
+        #[serde(default)]
+        ids: CommaSeparated<i32>,
         kind: Option<Kind>,
         archived: Option<bool>,
         #[serde(default)]
@@ -153,6 +188,7 @@ mod tests {
     #[tokio::test]
     async fn parses_query_parameters() {
         let none = Params {
+            ids: CommaSeparated::default(),
             kind: None,
             archived: None,
             limit: Limit(20),
@@ -160,10 +196,11 @@ mod tests {
         assert_eq!(query("/things").await.unwrap(), none);
         assert_eq!(query("/things?").await.unwrap(), none);
         assert_eq!(
-            query("/things?kind=unlisted&archived=true&limit=5")
+            query("/things?ids=3,1&kind=unlisted&archived=true&limit=5")
                 .await
                 .unwrap(),
             Params {
+                ids: CommaSeparated(vec![3, 1]),
                 kind: Some(Kind::Unlisted),
                 archived: Some(true),
                 limit: Limit(5),
@@ -180,6 +217,9 @@ mod tests {
             ("/things?limit=101", "limit"),
             ("/things?limit=x", "limit"),
             ("/things?color=red", "color"),
+            ("/things?ids=", "ids"),
+            ("/things?ids=1,,2", "ids"),
+            ("/things?ids=1,x", "ids"),
         ] {
             let errors = query_errors(query(uri).await);
             assert_eq!(errors.len(), 1, "{uri}");

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pg_current_xact_id()::text",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pg_current_xact_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fc3a2bd9c63af69ce1b7526216879df8f91c11f55e3ebcf1c9288c35ba0c2f6d"
+}

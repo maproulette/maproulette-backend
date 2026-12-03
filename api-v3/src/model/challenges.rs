@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::{ChallengeId, CooperativeType, UserId};
+use super::{ChallengeId, CooperativeType, UserRef};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Challenge {
@@ -17,7 +17,7 @@ pub struct Challenge {
     pub visibility: Visibility,
     pub paused: bool,
     pub archived: bool,
-    pub owner: Option<Owner>,
+    pub owner: Owner,
     pub counts: TaskCounts,
     pub bbox: Option<[f64; 4]>,
     pub cooperative: Option<CooperativeType>,
@@ -55,7 +55,7 @@ pub enum Difficulty {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Owner {
-    User { id: UserId, name: String },
+    User(UserRef),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

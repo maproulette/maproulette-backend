@@ -11,6 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::extract::{Path, Query};
 use super::pagination::{Cursor, Limit, Page};
+use super::users::UserDto;
 use crate::AppState;
 use crate::auth::{Principal, public_cache};
 use crate::authz;
@@ -18,8 +19,7 @@ use crate::db;
 use crate::db::challenges::{ChallengeFilter, Position};
 use crate::error::{Error, FieldError, Problem};
 use crate::model::{
-    Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, UserId,
-    Visibility,
+    Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, Visibility,
 };
 
 #[derive(Serialize, ToSchema)]
@@ -52,8 +52,7 @@ pub struct ChallengeDto {
     /// Whether the challenge has tasks, none of them is open, and it isn't archived.
     complete: bool,
     /// Who the challenge belongs to.
-    #[schema(required = true)]
-    owner: Option<OwnerDto>,
+    owner: OwnerDto,
     counts: CountsDto,
     /// The bounding box of the challenge's tasks, as `[west, south, east, north]`.
     #[schema(required = true)]
@@ -82,7 +81,7 @@ pub struct ChallengeDto {
 #[derive(Serialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OwnerDto {
-    User { id: UserId, name: String },
+    User(UserDto),
 }
 
 /// How many of the challenge's tasks are in each state.
@@ -126,9 +125,9 @@ impl From<Challenge> for ChallengeDto {
             visibility: c.visibility,
             paused: c.paused,
             archived: c.archived,
-            owner: c
-                .owner
-                .map(|Owner::User { id, name }| OwnerDto::User { id, name }),
+            owner: match c.owner {
+                Owner::User(u) => OwnerDto::User(u.into()),
+            },
             counts: c.counts.into(),
             bbox: c.bbox,
             cooperative: c.cooperative.map(|t| match t {

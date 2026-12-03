@@ -1,6 +1,7 @@
 mod challenge_tasks;
 mod challenges;
 mod drain;
+mod events;
 mod extract;
 mod feature;
 mod health;
@@ -11,6 +12,7 @@ mod pagination;
 #[cfg_attr(not(test), expect(dead_code))]
 mod patch;
 mod tokens;
+mod users;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -94,6 +96,7 @@ fn authenticated() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(challenges::list))
         .routes(routes!(challenges::get))
+        .routes(routes!(events::list))
         .routes(routes!(me::me))
         .routes(routes!(tokens::list, tokens::create))
         .routes(routes!(tokens::revoke))

@@ -2,8 +2,8 @@ use sqlx::PgExecutor;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::model::{
-    Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, UploadTarget,
-    UserId, Visibility,
+    Challenge, ChallengeId, CooperativeType, Difficulty, OsmUserId, Owner, Role, TaskCounts,
+    TaskId, UploadTarget, UserId, UserRef, Visibility,
 };
 
 struct ChallengeRow {
@@ -18,8 +18,9 @@ struct ChallengeRow {
     public: bool,
     paused: bool,
     archived: bool,
-    owner_id: Option<i32>,
-    owner_name: Option<String>,
+    owner_id: i32,
+    owner_osm_id: i32,
+    owner_name: String,
     open: i64,
     closed: i64,
     fixed: i64,
@@ -39,13 +40,6 @@ struct ChallengeRow {
 
 impl From<ChallengeRow> for Challenge {
     fn from(r: ChallengeRow) -> Challenge {
-        let owner = match (r.owner_id, r.owner_name) {
-            (Some(id), Some(name)) => Some(Owner::User {
-                id: UserId(id),
-                name,
-            }),
-            _ => None,
-        };
         let bbox = match (r.west, r.south, r.east, r.north) {
             (Some(w), Some(s), Some(e), Some(n)) => Some([w, s, e, n]),
             _ => None,
@@ -71,7 +65,11 @@ impl From<ChallengeRow> for Challenge {
             },
             paused: r.paused,
             archived: r.archived,
-            owner,
+            owner: Owner::User(UserRef {
+                id: UserId(r.owner_id),
+                osm_id: OsmUserId(r.owner_osm_id),
+                name: r.owner_name,
+            }),
             counts: TaskCounts {
                 open: r.open,
                 closed: r.closed,
@@ -128,8 +126,9 @@ pub async fn by_ids(
             coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS "public!",
             c.paused,
             coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS "archived!",
-            u.id AS "owner_id?",
-            u.name AS "owner_name?",
+            u.id AS owner_id,
+            u.osm_id AS owner_osm_id,
+            u.name AS owner_name,
             coalesce((m ->> 'available')::bigint, 0) + coalesce((m ->> 'skipped')::bigint, 0)
                 AS "open!",
             coalesce((m ->> 'deleted')::bigint, 0) + coalesce((m ->> 'disabled')::bigint, 0)
@@ -155,7 +154,9 @@ pub async fn by_ids(
             ) AS last_activity_at
         FROM challenges c
         JOIN projects p ON p.id = c.parent_id
-        LEFT JOIN users u ON u.osm_id = p.owner_id
+        -- projects.owner_id is NOT NULL with a foreign key, and a deleted owner becomes the
+        -- placeholder user -999
+        JOIN users u ON u.osm_id = p.owner_id
         CROSS JOIN LATERAL (SELECT c.completion_metrics AS m) metrics
         WHERE c.id = ANY($1) AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
         "#,
@@ -164,6 +165,26 @@ pub async fn by_ids(
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(Challenge::from).collect())
+}
+
+/// The challenge the task is in, if the task exists or has events. v2 deleted tasks when it
+/// rebuilt challenges, but their events are kept.
+pub async fn of_task(
+    db: impl PgExecutor<'_>,
+    task: TaskId,
+) -> Result<Option<ChallengeId>, sqlx::Error> {
+    let id = sqlx::query_scalar!(
+        r#"
+        SELECT coalesce(
+            (SELECT parent_id FROM tasks WHERE id = $1),
+            (SELECT challenge_id FROM events WHERE task_id = $1 LIMIT 1)
+        )
+        "#,
+        task.0
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(id.map(ChallengeId))
 }
 
 /// Which challenges `list` returns.

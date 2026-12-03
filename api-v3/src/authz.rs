@@ -51,6 +51,26 @@ pub fn list_challenges(p: Option<&Principal>, role: Option<Role>) -> Result<Opti
     }
 }
 
+/// Is this principal allowed to read the activity feed? (which includes
+/// activity on challenges they have a role on, and their own activity anywhere)
+pub fn read_feed(p: &Principal) -> Result<(), Error> {
+    p.require_scope(Scope::ChallengesRead)
+}
+
+/// Is this principal allowed to read the activity on a given challenge?
+pub fn read_challenge_events(p: &Principal, access: ChallengeAccess) -> Result<(), Error> {
+    let ChallengeAccess::Found { granted, superuser } = access else {
+        return Err(Error::NotFound);
+    };
+    p.require_scope(Scope::ChallengesRead)?;
+    match effective_role(granted, superuser) {
+        Some(_) => Ok(()),
+        None => Err(Error::Forbidden(
+            "Reading a challenge's activity needs a role on the challenge",
+        )),
+    }
+}
+
 /// Is this principal allowed to list, create or revoke their own personal access tokens?
 /// (Only if they authenticated via a session token; we don't allow PATs to be used to
 /// create other PATs)
@@ -175,6 +195,28 @@ mod tests {
             list_challenges(Some(&token(&editor)), Some(Role::Read)),
             Err(Error::InsufficientScope(_))
         ));
+    }
+
+    #[test]
+    fn challenge_events_need_a_role_and_the_scope() {
+        use ChallengeAccess::NotFound;
+        let read = [Scope::ChallengesRead];
+        let cases = [
+            (session(), NotFound, "not found"),
+            (session(), granted(None), "forbidden"),
+            (session(), granted(Some(Role::Read)), "allowed"),
+            (session(), superuser(), "allowed"),
+            (token(&read), granted(Some(Role::Read)), "allowed"),
+            (token(&[]), granted(Some(Role::Owner)), "insufficient scope"),
+            (token(&[]), NotFound, "not found"),
+        ];
+        for (principal, access, expected) in cases {
+            assert_eq!(
+                outcome(read_challenge_events(&principal, access)),
+                expected,
+                "{principal:?} with {access:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,18 +1,12 @@
 use sqlx::PgExecutor;
 
-use crate::model::{OsmUserId, UserId};
+use crate::model::{OsmUserId, UserId, UserRef};
 
-pub struct Profile {
-    pub id: UserId,
-    pub osm_id: OsmUserId,
-    pub name: String,
-}
-
-pub async fn profile(db: impl PgExecutor<'_>, id: UserId) -> Result<Profile, sqlx::Error> {
+pub async fn profile(db: impl PgExecutor<'_>, id: UserId) -> Result<UserRef, sqlx::Error> {
     let row = sqlx::query!("SELECT id, osm_id, name FROM users WHERE id = $1", id.0)
         .fetch_one(db)
         .await?;
-    Ok(Profile {
+    Ok(UserRef {
         id: UserId(row.id),
         osm_id: OsmUserId(row.osm_id),
         name: row.name,

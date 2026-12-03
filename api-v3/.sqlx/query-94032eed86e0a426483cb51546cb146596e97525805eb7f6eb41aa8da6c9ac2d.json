@@ -1,0 +1,200 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            e.id, e.xid::text::bigint AS \"xid!\", e.at, e.type, e.challenge_id, e.task_id,\n            e.resolution, e.started_at,\n            u.id AS \"user_id?\", u.osm_id AS \"osm_id?\", u.name AS \"user_name?\",\n            CASE WHEN e.type = 'commented' THEN coalesce(tc.comment, cc.comment) END AS comment,\n            (e.data ->> 'created')::bigint AS created,\n            (e.data ->> 'updated')::bigint AS updated,\n            (e.data ->> 'unchanged')::bigint AS unchanged,\n            (e.data ->> 'reopened')::bigint AS reopened,\n            (e.data ->> 'closed')::bigint AS closed,\n            (e.data ->> 'open_tasks')::bigint AS open_tasks\n        FROM events e\n        LEFT JOIN users u ON u.id = e.user_id\n        LEFT JOIN task_comments tc ON e.task_id IS NOT NULL AND tc.id = e.comment_id\n        LEFT JOIN challenge_comments cc ON e.task_id IS NULL AND cc.id = e.comment_id\n        WHERE e.xid < $1::bigint::text::xid8\n          AND ($2::bigint IS NULL OR (e.xid, e.id) > ($2::bigint::text::xid8, $3))\n          AND (cardinality($4::int[]) = 0 OR e.challenge_id = ANY($4))\n          AND ($5::int IS NULL OR e.task_id = $5)\n          AND ($6::int IS NULL OR e.user_id = $6)\n          AND (cardinality($7::text[]) = 0 OR e.type = ANY($7))\n          AND ($8::int IS NULL OR e.challenge_id IN (SELECT challenge_id FROM challenge_roles($8)))\n        ORDER BY e.xid, e.id\n        LIMIT $9\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "xid!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "challenge_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "challenge_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "task_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "resolution",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "resolution"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "user_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "osm_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "osm_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "user_name?",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "comment",
+        "type_info": "Varchar",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "created",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "updated",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "unchanged",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "reopened",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "closed",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "open_tasks",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int4Array",
+        "Int4",
+        "Int4",
+        "TextArray",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "94032eed86e0a426483cb51546cb146596e97525805eb7f6eb41aa8da6c9ac2d"
+}

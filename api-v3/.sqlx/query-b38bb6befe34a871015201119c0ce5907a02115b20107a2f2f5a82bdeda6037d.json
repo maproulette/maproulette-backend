@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO task_comments (osm_id, task_id, comment) VALUES ($1, $2, 'No imagery')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b38bb6befe34a871015201119c0ce5907a02115b20107a2f2f5a82bdeda6037d"
+}

@@ -106,7 +106,12 @@ async fn translates_v2s_challenge() {
             "paused": false,
             "archived": false,
             "complete": false,
-            "owner": {"type": "user", "id": f.owner.id.0, "name": f.owner.name},
+            "owner": {
+                "type": "user",
+                "id": f.owner.id.0,
+                "osm_id": f.owner.osm_id.0,
+                "name": f.owner.name,
+            },
             // open = available + skipped, closed = deleted + disabled;
             // answered and validated count as fixed
             "counts": {

@@ -59,6 +59,16 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
+/// A page of a feed. Unlike a `Page`, a feed has no last page: `next_cursor` is
+/// where the next poll starts, even when there's nothing more yet.
+#[derive(Serialize, ToSchema)]
+pub struct FeedPage<T> {
+    pub items: Vec<T>,
+    /// Pass this as `cursor` to get what comes after this page. Fewer than `limit` items
+    /// means there's nothing more for now.
+    pub next_cursor: String,
+}
+
 impl<T> Page<T> {
     /// Makes a page from the results of a query with `LIMIT limit + 1`.
     /// The extra row isn't returned, it's just used to determine if there
@@ -82,6 +92,8 @@ mod tests {
     #[test]
     fn cursors_round_trip() {
         let encoded = Cursor((2, 17)).encode();
+        // the feed's `cursor=now` relies on this
+        assert!(encoded.starts_with('W'));
         let decoded: Cursor<(i32, i64)> = serde_json::from_value(encoded.into()).unwrap();
         assert_eq!(decoded, Cursor((2, 17)));
     }

@@ -1,23 +1,11 @@
 use axum::Json;
 use axum::extract::State;
-use serde::Serialize;
-use utoipa::ToSchema;
 
+use super::users::UserDto;
 use crate::AppState;
 use crate::auth::Principal;
 use crate::db;
 use crate::error::{Error, Problem};
-use crate::model::{OsmUserId, UserId};
-
-#[derive(Serialize, ToSchema)]
-pub struct Me {
-    /// MapRoulette user id.
-    id: UserId,
-    /// OpenStreetMap user id.
-    osm_id: OsmUserId,
-    /// OpenStreetMap display name.
-    name: String,
-}
 
 /// Returns the authenticated user. Lets a script check that its token works.
 #[utoipa::path(
@@ -26,7 +14,7 @@ pub struct Me {
     tag = "users",
     security(("session" = []), ("bearer" = [])),
     responses(
-        (status = 200, description = "The authenticated user", body = Me),
+        (status = 200, description = "The authenticated user", body = UserDto),
         (
             status = 401,
             description = "No credential, or an invalid token",
@@ -35,11 +23,10 @@ pub struct Me {
         ),
     ),
 )]
-pub async fn me(State(state): State<AppState>, principal: Principal) -> Result<Json<Me>, Error> {
-    let profile = db::users::profile(&state.db, principal.user_id).await?;
-    Ok(Json(Me {
-        id: profile.id,
-        osm_id: profile.osm_id,
-        name: profile.name,
-    }))
+pub async fn me(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Result<Json<UserDto>, Error> {
+    let user = db::users::profile(&state.db, principal.user_id).await?;
+    Ok(Json(user.into()))
 }

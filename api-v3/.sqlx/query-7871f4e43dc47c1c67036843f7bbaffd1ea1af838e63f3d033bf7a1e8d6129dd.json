@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT coalesce(\n            (SELECT parent_id FROM tasks WHERE id = $1),\n            (SELECT challenge_id FROM events WHERE task_id = $1 LIMIT 1)\n        )\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "coalesce",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7871f4e43dc47c1c67036843f7bbaffd1ea1af838e63f3d033bf7a1e8d6129dd"
+}

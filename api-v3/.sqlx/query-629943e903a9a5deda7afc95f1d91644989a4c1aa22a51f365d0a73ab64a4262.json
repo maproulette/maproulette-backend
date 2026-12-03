@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO events (xid, challenge_id, task_id, type) VALUES ('0', $1, $2, 'closed')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "629943e903a9a5deda7afc95f1d91644989a4c1aa22a51f365d0a73ab64a4262"
+}

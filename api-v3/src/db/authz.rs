@@ -39,6 +39,47 @@ pub async fn challenge_access(
     })
 }
 
+/// The user's access to each of these challenges, in the same order, for reading their events.
+/// Unlike `challenge_access`, a deleted challenge counts as found, because its events outlive
+/// it. Only a challenge that no longer exists at all is `NotFound`.
+pub async fn event_access(
+    db: impl PgExecutor<'_>,
+    user_id: UserId,
+    challenges: &[ChallengeId],
+) -> Result<Vec<ChallengeAccess>, sqlx::Error> {
+    let ids: Vec<i32> = challenges.iter().map(|c| c.0).collect();
+    let rows = sqlx::query!(
+        r#"
+        SELECT
+            c.id IS NOT NULL AS "found!",
+            r.role AS "role?",
+            EXISTS (
+                SELECT FROM grants
+                WHERE grantee_type = 5 AND grantee_id = $1
+                  AND role = -1 AND object_type = 0 AND object_id = 0
+            ) AS "superuser!"
+        FROM unnest($2::int[]) WITH ORDINALITY AS i(id, n)
+        LEFT JOIN challenges c ON c.id = i.id
+        LEFT JOIN challenge_roles($1) r ON r.challenge_id = i.id
+        ORDER BY i.n
+        "#,
+        user_id.0,
+        &ids,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| match r.found {
+            false => ChallengeAccess::NotFound,
+            true => ChallengeAccess::Found {
+                granted: r.role.map(role),
+                superuser: r.superuser,
+            },
+        })
+        .collect())
+}
+
 fn role(rank: i32) -> Role {
     match rank {
         -1 => Role::SuperUser,
