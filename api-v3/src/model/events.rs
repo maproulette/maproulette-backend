@@ -4,7 +4,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::{ChallengeId, TaskId, UploadCounts, UserRef};
+use super::{ChallengeId, TaskId, UploadCounts, UserRef, Visibility};
 
 /// Something that happened to a challenge or one of its tasks, from the `events` table.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +37,18 @@ pub enum EventDetails {
     Reopened,
     Closed,
     TasksUploaded(UploadCounts),
+    ChallengeCreated {
+        name: String,
+    },
+    SettingsChanged {
+        fields: Vec<String>,
+    },
+    VisibilityChanged {
+        visibility: Visibility,
+    },
+    Paused,
+    Resumed,
+    Archived,
 }
 
 /// The kinds of event, as stored in `events.type` and named in the feed's `type` filter.
@@ -48,6 +60,12 @@ pub enum EventType {
     Reopened,
     Closed,
     TasksUploaded,
+    ChallengeCreated,
+    SettingsChanged,
+    VisibilityChanged,
+    Paused,
+    Resumed,
+    Archived,
 }
 
 impl EventType {
@@ -59,6 +77,12 @@ impl EventType {
             "reopened" => EventType::Reopened,
             "closed" => EventType::Closed,
             "tasks_uploaded" => EventType::TasksUploaded,
+            "challenge_created" => EventType::ChallengeCreated,
+            "settings_changed" => EventType::SettingsChanged,
+            "visibility_changed" => EventType::VisibilityChanged,
+            "paused" => EventType::Paused,
+            "resumed" => EventType::Resumed,
+            "archived" => EventType::Archived,
             _ => return None,
         })
     }
@@ -71,6 +95,12 @@ impl EventType {
             EventType::Reopened => "reopened",
             EventType::Closed => "closed",
             EventType::TasksUploaded => "tasks_uploaded",
+            EventType::ChallengeCreated => "challenge_created",
+            EventType::SettingsChanged => "settings_changed",
+            EventType::VisibilityChanged => "visibility_changed",
+            EventType::Paused => "paused",
+            EventType::Resumed => "resumed",
+            EventType::Archived => "archived",
         }
     }
 }

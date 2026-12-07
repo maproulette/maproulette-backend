@@ -17,7 +17,9 @@ use crate::authz;
 use crate::db;
 use crate::db::events::{EventFilter, WatermarkError};
 use crate::error::{Error, FieldError, Problem};
-use crate::model::{ChallengeId, Event, EventDetails, EventType, Resolution, TaskId, UserId};
+use crate::model::{
+    ChallengeId, Event, EventDetails, EventType, Resolution, TaskId, UserId, Visibility,
+};
 
 /// The max number of arguments for the `?challenge_id` query parameter
 const MAX_CHALLENGES: usize = 100;
@@ -76,6 +78,28 @@ pub enum EventDetailsDto {
         /// What the upload changed.
         upload: UploadSummary,
     },
+    /// The challenge was created.
+    ChallengeCreated {
+        /// The challenge's name when it was created.
+        name: String,
+    },
+    /// Some of the challenge's settings changed.
+    SettingsChanged {
+        /// The names of the settings that changed, as in the challenge's representation
+        /// (`name`, `instruction`, `metadata`, ...).
+        fields: Vec<String>,
+    },
+    /// The challenge was made public or unlisted.
+    VisibilityChanged {
+        /// The new visibility.
+        visibility: Visibility,
+    },
+    /// Work on the challenge was paused.
+    Paused,
+    /// Work on the challenge was resumed after a pause.
+    Resumed,
+    /// The challenge was archived.
+    Archived,
 }
 
 impl From<Event> for EventDto {
@@ -101,6 +125,18 @@ impl From<Event> for EventDto {
                 EventDetails::TasksUploaded(counts) => EventDetailsDto::TasksUploaded {
                     upload: counts.into(),
                 },
+                EventDetails::ChallengeCreated { name } => {
+                    EventDetailsDto::ChallengeCreated { name }
+                }
+                EventDetails::SettingsChanged { fields } => {
+                    EventDetailsDto::SettingsChanged { fields }
+                }
+                EventDetails::VisibilityChanged { visibility } => {
+                    EventDetailsDto::VisibilityChanged { visibility }
+                }
+                EventDetails::Paused => EventDetailsDto::Paused,
+                EventDetails::Resumed => EventDetailsDto::Resumed,
+                EventDetails::Archived => EventDetailsDto::Archived,
             },
         }
     }

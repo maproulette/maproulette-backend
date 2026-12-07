@@ -2,7 +2,7 @@ use sqlx::PgExecutor;
 
 use crate::model::{
     ChallengeId, Event, EventDetails, EventType, OsmUserId, Resolution, TaskId, UploadCounts,
-    UserId, UserRef,
+    UserId, UserRef, Visibility,
 };
 
 /// Records a `tasks_uploaded` event for an upload to the challenge, with its counts.
@@ -109,7 +109,12 @@ pub async fn list(
             (e.data ->> 'unchanged')::bigint AS unchanged,
             (e.data ->> 'reopened')::bigint AS reopened,
             (e.data ->> 'closed')::bigint AS closed,
-            (e.data ->> 'open_tasks')::bigint AS open_tasks
+            (e.data ->> 'open_tasks')::bigint AS open_tasks,
+            e.data ->> 'name' AS name,
+            CASE WHEN e.data ? 'fields'
+                THEN ARRAY(SELECT jsonb_array_elements_text(e.data -> 'fields'))
+            END AS fields,
+            e.data ->> 'visibility' AS visibility
         FROM events e
         LEFT JOIN users u ON u.id = e.user_id
         LEFT JOIN task_comments tc ON e.task_id IS NOT NULL AND tc.id = e.comment_id
@@ -147,8 +152,7 @@ pub async fn list(
                 }),
                 _ => None,
             };
-            // the events table's CHECK constraints guarantee the type and the columns each type
-            // needs. Upload counts are in `data`, which tasks_uploaded always writes in full
+            // the events table's CHECK constraints guarantee it will parse
             let details = match EventType::parse(&r.r#type).expect("valid event type") {
                 EventType::Resolved => EventDetails::Resolved {
                     resolution: r
@@ -175,6 +179,22 @@ pub async fn list(
                         open_tasks: count(r.open_tasks),
                     })
                 }
+                EventType::ChallengeCreated => EventDetails::ChallengeCreated {
+                    name: r.name.expect("challenge name"),
+                },
+                EventType::SettingsChanged => EventDetails::SettingsChanged {
+                    fields: r.fields.expect("changed fields"),
+                },
+                EventType::VisibilityChanged => EventDetails::VisibilityChanged {
+                    visibility: match r.visibility.as_deref() {
+                        Some("public") => Visibility::Public,
+                        Some("unlisted") => Visibility::Unlisted,
+                        v => panic!("invalid visibility {v:?}"),
+                    },
+                },
+                EventType::Paused => EventDetails::Paused,
+                EventType::Resumed => EventDetails::Resumed,
+                EventType::Archived => EventDetails::Archived,
             };
             Event {
                 id: r.id,

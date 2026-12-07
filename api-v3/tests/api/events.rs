@@ -445,6 +445,89 @@ async fn describes_each_event() {
 }
 
 #[tokio::test]
+async fn describes_challenge_events() {
+    let f = Fixture::new().await;
+    let manager = f.app.user().await;
+    f.app
+        .grant(
+            Grantee::User(manager.id),
+            Role::Admin,
+            Object::Project(f.project),
+        )
+        .await;
+    let events = [
+        ("challenge_created", Some(json!({"name": "Sidewalks"}))),
+        (
+            "settings_changed",
+            Some(json!({"fields": ["name", "metadata"]})),
+        ),
+        ("visibility_changed", Some(json!({"visibility": "public"}))),
+        ("paused", None),
+        ("resumed", None),
+        ("archived", None),
+    ];
+    for (kind, data) in events {
+        sqlx::query!(
+            "INSERT INTO events (challenge_id, user_id, type, data) VALUES ($1, $2, $3, $4)",
+            f.challenge.0,
+            manager.id.0,
+            kind,
+            data,
+        )
+        .execute(&f.app.db)
+        .await
+        .unwrap();
+    }
+
+    let items = page(&f.app, &manager, "").await["items"].clone();
+    let details: Vec<Value> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            assert_eq!(item["challenge_id"], f.challenge.0);
+            assert_eq!(item["task_id"], Value::Null);
+            assert_eq!(item["user"]["id"], manager.id.0);
+            let mut item = item.as_object().unwrap().clone();
+            for key in ["id", "at", "challenge_id", "task_id", "user"] {
+                item.remove(key);
+            }
+            Value::Object(item)
+        })
+        .collect();
+    assert_eq!(
+        details,
+        [
+            json!({"type": "challenge_created", "name": "Sidewalks"}),
+            json!({"type": "settings_changed", "fields": ["name", "metadata"]}),
+            json!({"type": "visibility_changed", "visibility": "public"}),
+            json!({"type": "paused"}),
+            json!({"type": "resumed"}),
+            json!({"type": "archived"}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn challenge_events_have_no_task() {
+    let f = Fixture::new().await;
+    let insert = |task: Option<TaskId>| {
+        sqlx::query!(
+            "INSERT INTO events (challenge_id, task_id, type) VALUES ($1, $2, 'paused')",
+            f.challenge.0,
+            task.map(|t| t.0),
+        )
+        .execute(&f.app.db)
+    };
+    insert(None).await.unwrap();
+    let err = insert(Some(f.task)).await.unwrap_err();
+    assert_eq!(
+        err.as_database_error().unwrap().constraint(),
+        Some("events_task")
+    );
+}
+
+#[tokio::test]
 async fn polls_from_a_cursor() {
     let f = Fixture::new().await;
     for kind in ["skipped", "closed", "reopened"] {

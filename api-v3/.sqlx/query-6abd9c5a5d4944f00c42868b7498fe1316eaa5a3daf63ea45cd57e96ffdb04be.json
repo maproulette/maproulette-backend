@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            e.id, e.xid::text::bigint AS \"xid!\", e.at, e.type, e.challenge_id, e.task_id,\n            e.resolution, e.started_at,\n            u.id AS \"user_id?\", u.osm_id AS \"osm_id?\", u.name AS \"user_name?\",\n            CASE WHEN e.type = 'commented' THEN coalesce(tc.comment, cc.comment) END AS comment,\n            (e.data ->> 'created')::bigint AS created,\n            (e.data ->> 'updated')::bigint AS updated,\n            (e.data ->> 'unchanged')::bigint AS unchanged,\n            (e.data ->> 'reopened')::bigint AS reopened,\n            (e.data ->> 'closed')::bigint AS closed,\n            (e.data ->> 'open_tasks')::bigint AS open_tasks\n        FROM events e\n        LEFT JOIN users u ON u.id = e.user_id\n        LEFT JOIN task_comments tc ON e.task_id IS NOT NULL AND tc.id = e.comment_id\n        LEFT JOIN challenge_comments cc ON e.task_id IS NULL AND cc.id = e.comment_id\n        WHERE e.xid < $1::bigint::text::xid8\n          AND ($2::bigint IS NULL OR (e.xid, e.id) > ($2::bigint::text::xid8, $3))\n          AND (cardinality($4::int[]) = 0 OR e.challenge_id = ANY($4))\n          AND ($5::int IS NULL OR e.task_id = $5)\n          AND ($6::int IS NULL OR e.user_id = $6)\n          AND (cardinality($7::text[]) = 0 OR e.type = ANY($7))\n          AND ($8::int IS NULL OR e.challenge_id IN (SELECT challenge_id FROM challenge_roles($8)))\n        ORDER BY e.xid, e.id\n        LIMIT $9\n        ",
+  "query": "\n        SELECT\n            e.id, e.xid::text::bigint AS \"xid!\", e.at, e.type, e.challenge_id, e.task_id,\n            e.resolution, e.started_at,\n            u.id AS \"user_id?\", u.osm_id AS \"osm_id?\", u.name AS \"user_name?\",\n            CASE WHEN e.type = 'commented' THEN coalesce(tc.comment, cc.comment) END AS comment,\n            (e.data ->> 'created')::bigint AS created,\n            (e.data ->> 'updated')::bigint AS updated,\n            (e.data ->> 'unchanged')::bigint AS unchanged,\n            (e.data ->> 'reopened')::bigint AS reopened,\n            (e.data ->> 'closed')::bigint AS closed,\n            (e.data ->> 'open_tasks')::bigint AS open_tasks,\n            e.data ->> 'name' AS name,\n            CASE WHEN e.data ? 'fields'\n                THEN ARRAY(SELECT jsonb_array_elements_text(e.data -> 'fields'))\n            END AS fields,\n            e.data ->> 'visibility' AS visibility\n        FROM events e\n        LEFT JOIN users u ON u.id = e.user_id\n        LEFT JOIN task_comments tc ON e.task_id IS NOT NULL AND tc.id = e.comment_id\n        LEFT JOIN challenge_comments cc ON e.task_id IS NULL AND cc.id = e.comment_id\n        WHERE e.xid < $1::bigint::text::xid8\n          AND ($2::bigint IS NULL OR (e.xid, e.id) > ($2::bigint::text::xid8, $3))\n          AND (cardinality($4::int[]) = 0 OR e.challenge_id = ANY($4))\n          AND ($5::int IS NULL OR e.task_id = $5)\n          AND ($6::int IS NULL OR e.user_id = $6)\n          AND (cardinality($7::text[]) = 0 OR e.type = ANY($7))\n          AND ($8::int IS NULL OR e.challenge_id IN (SELECT challenge_id FROM challenge_roles($8)))\n        ORDER BY e.xid, e.id\n        LIMIT $9\n        ",
   "describe": {
     "columns": [
       {
@@ -160,6 +160,24 @@
         "name": "open_tasks",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "name",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 19,
+        "name": "fields",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 20,
+        "name": "visibility",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -193,8 +211,11 @@
       null,
       null,
       null,
+      null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "94032eed86e0a426483cb51546cb146596e97525805eb7f6eb41aa8da6c9ac2d"
+  "hash": "6abd9c5a5d4944f00c42868b7498fe1316eaa5a3daf63ea45cd57e96ffdb04be"
 }

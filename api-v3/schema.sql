@@ -1958,12 +1958,12 @@ CREATE TABLE public.events (
     CONSTRAINT events_source CHECK ((((source IS NULL) = (source_id IS NULL)) AND (source = ANY (ARRAY['status_actions'::text, 'task_comments'::text, 'challenge_comments'::text])))),
     CONSTRAINT events_started_at CHECK (((started_at IS NULL) OR (type = ANY (ARRAY['resolved'::text, 'skipped'::text, 'released'::text])))),
     CONSTRAINT events_task CHECK (
-CASE type
-    WHEN 'commented'::text THEN true
-    WHEN 'tasks_uploaded'::text THEN (task_id IS NULL)
-    ELSE (task_id IS NOT NULL)
+CASE
+    WHEN (type = 'commented'::text) THEN true
+    WHEN (type = ANY (ARRAY['resolved'::text, 'skipped'::text, 'released'::text, 'reopened'::text, 'closed'::text])) THEN (task_id IS NOT NULL)
+    ELSE (task_id IS NULL)
 END),
-    CONSTRAINT events_type CHECK ((type = ANY (ARRAY['resolved'::text, 'skipped'::text, 'commented'::text, 'released'::text, 'reopened'::text, 'closed'::text, 'tasks_uploaded'::text])))
+    CONSTRAINT events_type CHECK ((type = ANY (ARRAY['resolved'::text, 'skipped'::text, 'commented'::text, 'released'::text, 'reopened'::text, 'closed'::text, 'tasks_uploaded'::text, 'challenge_created'::text, 'settings_changed'::text, 'visibility_changed'::text, 'paused'::text, 'resumed'::text, 'archived'::text])))
 );
 
 
