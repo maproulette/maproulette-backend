@@ -1807,7 +1807,10 @@ CREATE TABLE public.challenges (
     mr_tag_metrics jsonb,
     completion_metrics jsonb DEFAULT '{}'::jsonb NOT NULL,
     paused boolean DEFAULT false NOT NULL,
-    owner_team_id integer
+    owner_team_id integer,
+    imagery text,
+    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
+    prioritized boolean DEFAULT false NOT NULL
 );
 
 
