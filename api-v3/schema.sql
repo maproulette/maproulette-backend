@@ -1810,7 +1810,8 @@ CREATE TABLE public.challenges (
     owner_team_id integer,
     imagery text,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
-    prioritized boolean DEFAULT false NOT NULL
+    prioritized boolean DEFAULT false NOT NULL,
+    completed_at timestamp with time zone
 );
 
 

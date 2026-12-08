@@ -252,7 +252,7 @@ class TaskDAL @Inject() (
       if (status == Task.STATUS_CREATED || status == Task.STATUS_SKIPPED) {
         this.manager.challenge.updateReadyStatus()(cachedItem.parent)
       } else {
-        this.manager.challenge.updateFinishedStatus(user = user)(cachedItem.parent)
+        this.manager.challenge.updateFinishedStatus()(cachedItem.parent)
       }
 
       if (status == Task.STATUS_CREATED) {
@@ -773,7 +773,7 @@ class TaskDAL @Inject() (
       }
     }
 
-    this.manager.challenge.updateFinishedStatus(user = user)(tasks.head.parent)
+    this.manager.challenge.updateFinishedStatus()(tasks.head.parent)
 
     updatedRows
   }
@@ -1133,7 +1133,7 @@ class TaskDAL @Inject() (
       }
     }
 
-    this.manager.challenge.updateFinishedStatus(user = user)(primaryTask.parent)
+    this.manager.challenge.updateFinishedStatus()(primaryTask.parent)
 
     updatedRows
   }

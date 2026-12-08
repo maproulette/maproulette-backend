@@ -142,6 +142,16 @@ impl Fixture {
         .unwrap()
     }
 
+    async fn completed_at(&self) -> Option<time::OffsetDateTime> {
+        sqlx::query_scalar!(
+            "SELECT completed_at FROM challenges WHERE id = $1",
+            self.challenge.0
+        )
+        .fetch_one(&self.app.db)
+        .await
+        .unwrap()
+    }
+
     /// The challenge's `cooperative_type`, and its tasks' (name, cooperative work), sorted by name.
     async fn cooperative(&self) -> (i32, Vec<(String, Option<Value>)>) {
         let challenge_type = sqlx::query_scalar!(
@@ -350,6 +360,28 @@ async fn updates_the_challenge() {
     assert_eq!(f.challenge_row().await.status, FINISHED);
     f.ok(&[feature("a")]).await;
     assert_eq!(f.challenge_row().await.status, READY);
+}
+
+#[tokio::test]
+async fn records_when_the_challenge_was_last_completed() {
+    let f = Fixture::new().await;
+    // an empty challenge isn't complete
+    f.ok(&[]).await;
+    assert_eq!(f.completed_at().await, None);
+
+    f.ok(&[feature("a")]).await;
+    assert_eq!(f.completed_at().await, None);
+    // closing the last open task completes it
+    f.ok(&[]).await;
+    let first = f.completed_at().await.unwrap();
+    f.ok(&[]).await;
+    assert_eq!(f.completed_at().await, Some(first));
+
+    // reopening keeps the time, and completing again replaces it
+    f.ok(&[feature("a")]).await;
+    assert_eq!(f.completed_at().await, Some(first));
+    f.ok(&[]).await;
+    assert!(f.completed_at().await.unwrap() > first);
 }
 
 #[tokio::test]

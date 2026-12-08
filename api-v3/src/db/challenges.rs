@@ -459,7 +459,8 @@ pub async fn finish_upload(
     let open = sqlx::query_scalar!(
         r#"
         WITH open AS (
-            SELECT count(*) AS n FROM tasks WHERE parent_id = $1 AND status IN (0, 3)
+            SELECT count(*) FILTER (WHERE status IN (0, 3)) AS n, count(*) AS total
+            FROM tasks WHERE parent_id = $1
         )
         UPDATE challenges c SET
             last_task_refresh = now(),
@@ -480,6 +481,11 @@ pub async fn finish_upload(
             ),
             --- 3 is "ready", 5 is "finished"
             status = CASE WHEN open.n > 0 THEN 3 ELSE 5 END,
+            -- kept when tasks reopen, so it says when the challenge was last complete
+            completed_at = CASE
+                WHEN open.n = 0 AND open.total > 0 AND c.status IS DISTINCT FROM 5 THEN now()
+                ELSE c.completed_at
+            END,
             status_message = NULL
         FROM open
         WHERE c.id = $1

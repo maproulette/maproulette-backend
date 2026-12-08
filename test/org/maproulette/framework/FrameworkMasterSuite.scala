@@ -23,6 +23,7 @@ class FrameworkMasterSuite extends Suites with BeforeAndAfterAll with TestDataba
     new ChallengeServiceSpec,
     new ChallengeRepositorySpec,
     new ChallengeUpdateSpec,
+    new ChallengeFinishedSpec,
     new ChallengeReportRepositorySpec,
     new ChallengeReportServiceSpec,
     new org.maproulette.permissions.TeamAccessSpec,

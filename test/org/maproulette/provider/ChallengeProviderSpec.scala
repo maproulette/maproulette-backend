@@ -494,7 +494,7 @@ class ChallengeProviderSpec extends PlaySpec with MockitoSugar with BeforeAndAft
       verify(challengeDAL).markTasksRefreshed(eqM(true), any())(eqM(overpassChallenge.id), any())
       verify(challengeDAL).updateBoundingBox()(eqM(overpassChallenge.id), any())
       verify(challengeDAL)
-        .updateFinishedStatus(eqM(true), eqM(user))(eqM(overpassChallenge.id), any())
+        .updateFinishedStatus(eqM(true))(eqM(overpassChallenge.id), any())
     }
 
     "fail the challenge when overpass returns a non-JSON content type" in new OverpassFixture(

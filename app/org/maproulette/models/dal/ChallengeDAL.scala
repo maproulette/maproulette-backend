@@ -2257,8 +2257,7 @@ class ChallengeDAL @Inject() (
     *                      still be marked finished. Defaults to false.
     */
   def updateFinishedStatus(
-      finishOnEmpty: Boolean = false,
-      user: User
+      finishOnEmpty: Boolean = false
   )(implicit id: Long, c: Option[Connection] = None): Unit = {
     this.withMRConnection { implicit c =>
       this.retrieveById(id) match {
@@ -2284,30 +2283,26 @@ class ChallengeDAL @Inject() (
               SQL(updateStatusQuery).as(this.parser.*).headOption match {
                 case Some(updatedChallenge) =>
                   if (updatedChallenge.status.getOrElse(Challenge.STATUS_NA) == Challenge.STATUS_FINISHED) {
-                    val challengeComments =
-                      this.serviceManager.comment.findChallengeComments(updatedChallenge.id)
-                    var challengeAlreadyCompleted = false
+                    // completed_at records the most recent completion, but we only send out
+                    // notifications and award achievements the first time it's completed
+                    // (when the previous timestamp value is null)
+                    val firstCompletion =
+                      SQL"""WITH prev AS (
+                              SELECT completed_at FROM challenges
+                              WHERE id = ${updatedChallenge.id} FOR UPDATE
+                            )
+                            UPDATE challenges SET completed_at = NOW()
+                            WHERE id = ${updatedChallenge.id}
+                            RETURNING (SELECT completed_at FROM prev) IS NULL AS first"""
+                        .as(bool("first").single)
 
-                    challengeComments.foreach(c => {
-                      if (c.comment == "Challenge Completed") {
-                        challengeAlreadyCompleted = true
-                      }
-                    })
-
-                    if (!challengeAlreadyCompleted) {
+                    if (firstCompletion) {
                       Future {
                         this.serviceManager.achievement
                           .awardChallengeCompletionAchievements(updatedChallenge)
                         this.serviceManager.notification
                           .createChallengeCompletionNotification(updatedChallenge)
                       }
-
-                      this.serviceManager.comment.createChallengeComment(
-                        user,
-                        updatedChallenge.id,
-                        "Challenge Completed",
-                        false
-                      )
                     }
                   }
                   Some(updatedChallenge)
