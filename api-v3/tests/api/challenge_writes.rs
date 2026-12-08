@@ -392,7 +392,10 @@ async fn patch_rejects_invalid_changes() {
         json!({"imagery": "http://tiles.example.com/{z}/{x}/{y}.png"}),
         json!({"metadata": null}),
         json!({"blurb": "dropped"}),
-        json!({"visibility": "public"}),
+        json!({"visibility": null}),
+        json!({"visibility": "private"}),
+        json!({"paused": null}),
+        json!({"archived": "yes"}),
     ] {
         let res = f.patch(id, body.clone()).await;
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -479,4 +482,155 @@ async fn patch_of_a_missing_challenge_is_a_404() {
         )
         .await;
     assert_eq!(f.patch(id, body).await.status, StatusCode::NOT_FOUND);
+}
+
+/// The type of each of the challenge's events, other than `challenge_created`.
+async fn event_types(f: &Fixture, id: ChallengeId) -> Vec<String> {
+    f.events(id).await.into_iter().map(|(t, _)| t).collect()
+}
+
+/// v2's `enabled` for each challenge, and for the project.
+async fn enabled(f: &Fixture, challenges: &[ChallengeId]) -> (Vec<Option<bool>>, Option<bool>) {
+    let ids: Vec<i32> = challenges.iter().map(|c| c.0).collect();
+    let challenges = sqlx::query_scalar!(
+        "SELECT enabled FROM challenges c \
+         JOIN unnest($1::int[]) WITH ORDINALITY AS i(id, n) ON i.id = c.id ORDER BY i.n",
+        &ids
+    )
+    .fetch_all(&f.app.db)
+    .await
+    .unwrap();
+    let project = sqlx::query_scalar!("SELECT enabled FROM projects WHERE id = $1", f.home.0)
+        .fetch_one(&f.app.db)
+        .await
+        .unwrap();
+    (challenges, project)
+}
+
+#[tokio::test]
+async fn patch_changes_visibility_and_pausing() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let body = f.patch_ok(id, json!({"visibility": "public"})).await;
+    assert_eq!(body["visibility"], "public");
+    let body = f.patch_ok(id, json!({"paused": true})).await;
+    assert_eq!(body["paused"], true);
+    f.patch_ok(id, json!({"paused": false})).await;
+    let body = f.patch_ok(id, json!({"visibility": "unlisted"})).await;
+    assert_eq!(body["visibility"], "unlisted");
+    assert_eq!(enabled(&f, &[id]).await, (vec![Some(false)], Some(false)));
+    assert_eq!(
+        f.events(id).await,
+        [
+            (
+                "visibility_changed".into(),
+                Some(json!({"visibility": "public"}))
+            ),
+            ("paused".into(), None),
+            ("resumed".into(), None),
+            (
+                "visibility_changed".into(),
+                Some(json!({"visibility": "unlisted"}))
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn visibility_leaves_the_project_alone() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let other = f.challenge().await;
+    f.patch_ok(id, json!({"visibility": "public"})).await;
+    // the home project stays disabled, and only the challenge changes
+    assert_eq!(
+        enabled(&f, &[id, other]).await,
+        (vec![Some(true), Some(false)], Some(false))
+    );
+    assert_eq!(event_types(&f, other).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn one_request_records_an_event_for_each_kind_of_change() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let body = json!({"name": "Renamed", "visibility": "public", "paused": true, "archived": true});
+    f.patch_ok(id, body).await;
+    assert_eq!(
+        event_types(&f, id).await,
+        [
+            "settings_changed",
+            "visibility_changed",
+            "paused",
+            "archived"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn archiving_is_final() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let body = f
+        .patch_ok(id, json!({"archived": true, "name": "Done with this"}))
+        .await;
+    assert_eq!(body["archived"], true);
+    assert_eq!(body["name"], "Done with this");
+    let row = sqlx::query!(
+        "SELECT is_archived, system_archived_at FROM challenges WHERE id = $1",
+        id.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (row.is_archived, row.system_archived_at),
+        (Some(true), None)
+    );
+
+    for change in [
+        json!({"archived": false}),
+        json!({"name": "Renamed"}),
+        json!({"paused": true}),
+        json!({"visibility": "public"}),
+        json!({"metadata": {"a": "1"}}),
+    ] {
+        let res = f.patch(id, change.clone()).await;
+        assert_eq!(res.status, StatusCode::CONFLICT, "{change}");
+    }
+    // nothing to change
+    f.patch_ok(id, json!({})).await;
+    f.patch_ok(
+        id,
+        json!({"archived": true, "name": "Done with this", "visibility": "unlisted"}),
+    )
+    .await;
+    assert_eq!(event_types(&f, id).await, ["settings_changed", "archived"]);
+}
+
+#[tokio::test]
+async fn an_archive_by_v2s_stale_job_doesn_t_count() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    f.app
+        .exec(
+            "UPDATE challenges SET is_archived = true, system_archived_at = now() WHERE id = $1",
+            id.0.into(),
+        )
+        .await;
+    let body = f.patch_ok(id, json!({"name": "Still going"})).await;
+    assert_eq!(body["archived"], false);
+    f.patch_ok(id, json!({"archived": true})).await;
+    let archived_at = sqlx::query_scalar!(
+        "SELECT system_archived_at FROM challenges WHERE id = $1",
+        id.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(archived_at, None);
+    assert_eq!(
+        f.patch(id, json!({"name": "Renamed"})).await.status,
+        StatusCode::CONFLICT
+    );
 }

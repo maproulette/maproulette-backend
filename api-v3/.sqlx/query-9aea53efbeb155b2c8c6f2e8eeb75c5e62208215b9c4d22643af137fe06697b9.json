@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE challenges SET is_archived = true, system_archived_at = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9aea53efbeb155b2c8c6f2e8eeb75c5e62208215b9c4d22643af137fe06697b9"
+}

@@ -24,7 +24,7 @@ use crate::model::{
     Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, Visibility,
 };
 use crate::service;
-use crate::service::challenges::CreateError;
+use crate::service::challenges::{CreateError, UpdateError};
 
 #[derive(Serialize, ToSchema)]
 pub struct ChallengeDto {
@@ -243,7 +243,9 @@ impl From<CreateError> for Error {
     }
 }
 
-/// Changes a challenge's settings. Fields left out of the body are left unchanged.
+/// Changes a challenge's settings and lifecycle. Fields left out of the body are left unchanged.
+/// An archived challenge can't be changed, but a request that sets every field to its current
+/// value succeeds.
 #[utoipa::path(
     patch,
     path = "/challenges/{id}",
@@ -257,6 +259,7 @@ impl From<CreateError> for Error {
         (status = 401, description = "Not authenticated", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "No write access to the challenge, a token without `challenges:write`, or an untrusted origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such challenge", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The challenge is archived", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body isn't `application/json`", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The body is invalid", body = Problem, content_type = "application/problem+json"),
     ),
@@ -271,29 +274,42 @@ pub async fn update(
     let access = db::authz::challenge_access(&mut *tx, principal.user_id, id).await?;
     authz::update_challenge(&principal, access)?;
     let change = body.parse()?;
-    let current = db::challenges::settings_for_update(&mut *tx, id)
+    let current = db::challenges::for_update(&mut *tx, id)
         .await?
         .ok_or(Error::NotFound)?;
-    let (settings, changed) = current.apply(change);
-    if !changed.is_empty() {
-        // existing challenges can be over the limits, so they apply only to changes
-        if changed.contains(&"metadata") {
-            let errors = metadata_limits(&settings.metadata);
-            if !errors.is_empty() {
-                return Err(Error::Validation(errors));
-            }
+    let new = current.apply(change);
+    // existing challenges can be over the limits, so they apply only to changes
+    if new.settings.metadata != current.settings.metadata {
+        let errors = metadata_limits(&new.settings.metadata);
+        if !errors.is_empty() {
+            return Err(Error::Validation(errors));
         }
-        service::challenges::update_settings(&mut tx, id, principal.user_id, &settings, &changed)
-            .await?;
     }
+    service::challenges::update(&mut tx, id, principal.user_id, &current, &new).await?;
     let challenge = db::challenges::get(&mut *tx, id)
         .await?
         .ok_or(Error::NotFound)?;
     tx.commit().await?;
-    if !changed.is_empty() {
-        tracing::info!(challenge_id = %id, fields = ?changed, "changed challenge settings");
+    if new != current {
+        tracing::info!(
+            challenge_id = %id,
+            settings = ?current.settings.changed_fields(&new.settings),
+            lifecycle = ?new.lifecycle,
+            "changed challenge"
+        );
     }
     Ok(Json(challenge.into()))
+}
+
+impl From<UpdateError> for Error {
+    fn from(e: UpdateError) -> Error {
+        match e {
+            UpdateError::Archived => Error::Conflict(
+                "The challenge is archived, and archived challenges can't be changed".into(),
+            ),
+            UpdateError::Database(e) => e.into(),
+        }
+    }
 }
 
 /// The roles `role=` can ask for.

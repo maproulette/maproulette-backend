@@ -8,7 +8,8 @@ mod users;
 
 pub use access::{ChallengeAccess, Role, Scope};
 pub use challenges::{
-    Challenge, ChallengeSettings, Difficulty, Owner, SettingsChange, TaskCounts, Visibility,
+    Challenge, ChallengeChange, ChallengeSettings, ChallengeState, Difficulty, Lifecycle,
+    LifecycleChange, Owner, SettingsChange, TaskCounts, Visibility,
 };
 pub use credentials::{NewPat, Pat};
 pub use events::{Event, EventDetails, EventType, Resolution};

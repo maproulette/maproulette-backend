@@ -7,7 +7,9 @@ use utoipa::ToSchema;
 
 use super::patch::Patch;
 use crate::error::{Error, FieldError};
-use crate::model::{ChallengeSettings, Difficulty, SettingsChange};
+use crate::model::{
+    ChallengeChange, ChallengeSettings, Difficulty, LifecycleChange, SettingsChange, Visibility,
+};
 
 const MIN_NAME_CHARS: usize = 3;
 const MAX_NAME_CHARS: usize = 255;
@@ -121,11 +123,25 @@ pub struct ChallengePatch {
     #[serde(default)]
     #[schema(value_type = BTreeMap<String, Option<String>>, required = false)]
     metadata: Patch<BTreeMap<String, Option<String>>>,
+    /// Can't be null.
+    #[serde(default)]
+    #[schema(value_type = Visibility, required = false)]
+    visibility: Patch<Visibility>,
+    /// Whether work on the challenge is paused. Can't be null.
+    #[serde(default)]
+    #[schema(value_type = bool, required = false)]
+    paused: Patch<bool>,
+    /// Setting `archived: true` archives the challenge, making it read-only. This cannot be undone.
+    /// Any later attempt to edit the challenge will return 409. Other fields in the request that
+    /// archives the challenge are still applied.
+    #[serde(default)]
+    #[schema(value_type = bool, required = false)]
+    archived: Patch<bool>,
 }
 
 impl ChallengePatch {
     /// Doesn't check the metadata limits, since they apply after merging (`metadata_limits`).
-    pub fn parse(self) -> Result<SettingsChange, Error> {
+    pub fn parse(self) -> Result<ChallengeChange, Error> {
         let mut e = Errors::default();
         let name = e.required("/name", self.name, name);
         let description = e.required("/description", self.description, |v| {
@@ -152,8 +168,11 @@ impl ChallengePatch {
         for key in metadata.keys() {
             e.0.extend(metadata_key(key));
         }
+        let visibility = e.required("/visibility", self.visibility, Ok);
+        let paused = e.required("/paused", self.paused, Ok);
+        let archived = e.required("/archived", self.archived, Ok);
         e.finish()?;
-        Ok(SettingsChange {
+        let settings = SettingsChange {
             name,
             description,
             instruction,
@@ -163,6 +182,15 @@ impl ChallengePatch {
             info_url,
             imagery,
             metadata,
+        };
+        let lifecycle = LifecycleChange {
+            visibility,
+            paused,
+            archived,
+        };
+        Ok(ChallengeChange {
+            settings,
+            lifecycle,
         })
     }
 }
@@ -359,7 +387,7 @@ mod tests {
         body.parse().map_err(errors)
     }
 
-    fn change(body: Value) -> Result<SettingsChange, Vec<(String, String)>> {
+    fn change(body: Value) -> Result<ChallengeChange, Vec<(String, String)>> {
         let body: ChallengePatch = serde_json::from_value(body).unwrap();
         body.parse().map_err(errors)
     }
@@ -566,13 +594,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_and_dropped_fields() {
-        for field in [
-            "keywords",
-            "blurb",
-            "default_priority",
-            "instructions",
-            "visibility",
-        ] {
+        for field in ["keywords", "blurb", "default_priority", "instructions"] {
             let body = new(json!({field: "x"}));
             let err = serde_json::from_value::<NewChallenge>(body.clone())
                 .err()
@@ -580,11 +602,18 @@ mod tests {
             assert!(err.to_string().contains(field), "{err}");
             assert!(serde_json::from_value::<ChallengePatch>(json!({field: "x"})).is_err());
         }
+        // new challenges are always unlisted, and start unpaused and unarchived
+        for field in ["visibility", "paused", "archived"] {
+            let r = serde_json::from_value::<NewChallenge>(new(json!({field: "public"})));
+            assert!(r.is_err(), "{field} accepted");
+        }
     }
 
     #[test]
     fn empty_patch_changes_nothing() {
-        assert_eq!(change(json!({})).unwrap(), SettingsChange::default());
+        let c = change(json!({})).unwrap();
+        assert_eq!(c.settings, SettingsChange::default());
+        assert_eq!(c.lifecycle, LifecycleChange::default());
     }
 
     #[test]
@@ -596,10 +625,18 @@ mod tests {
             "changeset_source": null,
             "info_url": "",
             "metadata": {"a": "1", "b": null},
+            "paused": true,
         }))
         .unwrap();
         assert_eq!(
-            c,
+            c.lifecycle,
+            LifecycleChange {
+                paused: Some(true),
+                ..LifecycleChange::default()
+            }
+        );
+        assert_eq!(
+            c.settings,
             SettingsChange {
                 name: Some("Fix websites".into()),
                 instruction: Some("Check it".into()),
@@ -616,7 +653,8 @@ mod tests {
     fn patch_cant_clear_required_settings() {
         let nulls = json!({
             "name": null, "description": null, "instruction": null, "difficulty": null,
-            "changeset_comment": null, "metadata": null,
+            "changeset_comment": null, "metadata": null, "visibility": null, "paused": null,
+            "archived": null,
         });
         assert_eq!(
             pointers(change(nulls)),
@@ -626,7 +664,10 @@ mod tests {
                 "/instruction",
                 "/difficulty",
                 "/changeset_comment",
-                "/metadata"
+                "/metadata",
+                "/visibility",
+                "/paused",
+                "/archived"
             ]
         );
         let blanks = json!({"description": "", "instruction": " ", "changeset_comment": ""});

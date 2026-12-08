@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT is_archived, system_archived_at FROM challenges WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_archived",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "is_archived"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "system_archived_at",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "system_archived_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "73748bcf3ba2c91f285f468daae09a7b1662f367b1dff6b8959fb699074b1e23"
+}

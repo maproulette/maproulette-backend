@@ -56,56 +56,49 @@ pub struct ChallengeSettings {
 }
 
 impl ChallengeSettings {
-    /// Returns the settings with the change applied, and the names of the
-    /// fields whose values changed.
-    pub fn apply(&self, change: SettingsChange) -> (ChallengeSettings, Vec<&'static str>) {
-        let mut s = self.clone();
-        let mut changed = Vec::new();
-        let mut set = |name: &'static str, differs: bool| {
-            if differs {
-                changed.push(name);
-            }
-        };
-        set("name", replace(&mut s.name, change.name));
-        set(
-            "description",
-            replace(&mut s.description, change.description),
-        );
-        set(
-            "instruction",
-            replace(&mut s.instruction, change.instruction),
-        );
-        set("difficulty", replace(&mut s.difficulty, change.difficulty));
-        set(
-            "changeset_comment",
-            replace(&mut s.changeset_comment, change.changeset_comment),
-        );
-        set(
-            "changeset_source",
-            replace(&mut s.changeset_source, change.changeset_source),
-        );
-        set("info_url", replace(&mut s.info_url, change.info_url));
-        set("imagery", replace(&mut s.imagery, change.imagery));
-        let mut metadata = s.metadata.clone();
+    /// Returns the settings with the change applied.
+    pub fn apply(&self, change: SettingsChange) -> ChallengeSettings {
+        let mut metadata = self.metadata.clone();
         for (key, value) in change.metadata {
             match value {
                 Some(v) => metadata.insert(key, v),
                 None => metadata.remove(&key),
             };
         }
-        set("metadata", replace(&mut s.metadata, Some(metadata)));
-        (s, changed)
-    }
-}
-
-/// Sets `field` to `value` if there is one, and returns whether it changed.
-fn replace<T: PartialEq>(field: &mut T, value: Option<T>) -> bool {
-    match value {
-        Some(v) if *field != v => {
-            *field = v;
-            true
+        let s = self.clone();
+        ChallengeSettings {
+            name: change.name.unwrap_or(s.name),
+            description: change.description.unwrap_or(s.description),
+            instruction: change.instruction.unwrap_or(s.instruction),
+            difficulty: change.difficulty.unwrap_or(s.difficulty),
+            changeset_comment: change.changeset_comment.unwrap_or(s.changeset_comment),
+            changeset_source: change.changeset_source.unwrap_or(s.changeset_source),
+            info_url: change.info_url.unwrap_or(s.info_url),
+            imagery: change.imagery.unwrap_or(s.imagery),
+            metadata,
         }
-        _ => false,
+    }
+
+    /// The names of the fields whose values differ in `other`, in the DTO's order.
+    pub fn changed_fields(&self, other: &ChallengeSettings) -> Vec<&'static str> {
+        let (a, b) = (self, other);
+        [
+            ("name", a.name != b.name),
+            ("description", a.description != b.description),
+            ("instruction", a.instruction != b.instruction),
+            ("difficulty", a.difficulty != b.difficulty),
+            (
+                "changeset_comment",
+                a.changeset_comment != b.changeset_comment,
+            ),
+            ("changeset_source", a.changeset_source != b.changeset_source),
+            ("info_url", a.info_url != b.info_url),
+            ("imagery", a.imagery != b.imagery),
+            ("metadata", a.metadata != b.metadata),
+        ]
+        .into_iter()
+        .filter_map(|(name, differs)| differs.then_some(name))
+        .collect()
     }
 }
 
@@ -124,6 +117,56 @@ pub struct SettingsChange {
     pub imagery: Option<Option<String>>,
     /// merged into the stored metadata (a value of `None` deletes the key)
     pub metadata: BTreeMap<String, Option<String>>,
+}
+
+/// Whether a challenge is listed, paused and archived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lifecycle {
+    pub visibility: Visibility,
+    pub paused: bool,
+    pub archived: bool,
+}
+
+impl Lifecycle {
+    pub fn apply(self, change: LifecycleChange) -> Lifecycle {
+        Lifecycle {
+            visibility: change.visibility.unwrap_or(self.visibility),
+            paused: change.paused.unwrap_or(self.paused),
+            archived: change.archived.unwrap_or(self.archived),
+        }
+    }
+}
+
+/// Lifecycle changes from a PATCH. None leaves a field unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LifecycleChange {
+    pub visibility: Option<Visibility>,
+    pub paused: Option<bool>,
+    pub archived: Option<bool>,
+}
+
+/// A challenge's settings and lifecycle, as stored. `db::challenges::for_update` reads it
+/// with the row locked, so a PATCH can compare against it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChallengeState {
+    pub settings: ChallengeSettings,
+    pub lifecycle: Lifecycle,
+}
+
+impl ChallengeState {
+    pub fn apply(&self, change: ChallengeChange) -> ChallengeState {
+        ChallengeState {
+            settings: self.settings.apply(change.settings),
+            lifecycle: self.lifecycle.apply(change.lifecycle),
+        }
+    }
+}
+
+/// Everything a PATCH can change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChallengeChange {
+    pub settings: SettingsChange,
+    pub lifecycle: LifecycleChange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -182,16 +225,24 @@ mod tests {
         }
     }
 
+    /// Applies the change, and returns the new settings with the fields that changed.
+    fn apply(change: SettingsChange) -> (ChallengeSettings, Vec<&'static str>) {
+        let old = settings();
+        let new = old.apply(change);
+        let changed = old.changed_fields(&new);
+        (new, changed)
+    }
+
     #[test]
     fn an_empty_change_changes_nothing() {
-        let (s, changed) = settings().apply(SettingsChange::default());
+        let (s, changed) = apply(SettingsChange::default());
         assert_eq!(s, settings());
         assert!(changed.is_empty());
     }
 
     #[test]
     fn names_only_the_fields_whose_values_changed() {
-        let (s, changed) = settings().apply(SettingsChange {
+        let (s, changed) = apply(SettingsChange {
             name: Some("Fix websites".into()),
             difficulty: Some(Difficulty::Expert),
             changeset_source: Some(None),
@@ -207,7 +258,7 @@ mod tests {
 
     #[test]
     fn merges_metadata_by_key() {
-        let (s, changed) = settings().apply(SettingsChange {
+        let (s, changed) = apply(SettingsChange {
             metadata: [
                 ("a".into(), None),
                 ("c".into(), Some("3".into())),
@@ -222,7 +273,7 @@ mod tests {
             [("b".into(), "2".into()), ("c".into(), "3".into())].into()
         );
 
-        let (_, changed) = settings().apply(SettingsChange {
+        let (_, changed) = apply(SettingsChange {
             metadata: [("a".into(), Some("1".into())), ("x".into(), None)].into(),
             ..SettingsChange::default()
         });

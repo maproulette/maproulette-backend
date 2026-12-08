@@ -1,7 +1,7 @@
 use sqlx::PgConnection;
 
 use crate::db;
-use crate::model::{ChallengeId, ChallengeSettings, UserId};
+use crate::model::{ChallengeId, ChallengeSettings, ChallengeState, EventType, UserId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
@@ -25,15 +25,50 @@ pub async fn create(
     Ok(id)
 }
 
-/// Writes the challenge's new settings, and records `settings_changed` naming the `changed`
-/// fields. Callers skip it when nothing changed, so that no event is recorded.
-pub async fn update_settings(
+#[derive(Debug, thiserror::Error)]
+pub enum UpdateError {
+    #[error("the challenge is archived")]
+    Archived,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Changes the challenge from `current` (read with `db::challenges::for_update`) to `new`,
+/// writing only what differs and recording an event for each kind of change.
+///
+/// Archiving is final: an archived challenge can't be changed at all, but other changes in
+/// the request that archives it are applied.
+pub async fn update(
     conn: &mut PgConnection,
     id: ChallengeId,
     user: UserId,
-    settings: &ChallengeSettings,
-    changed: &[&str],
-) -> Result<(), sqlx::Error> {
-    db::challenges::update_settings(&mut *conn, id, settings).await?;
-    db::events::settings_changed(&mut *conn, id, user, changed).await
+    current: &ChallengeState,
+    new: &ChallengeState,
+) -> Result<(), UpdateError> {
+    let changed = current.settings.changed_fields(&new.settings);
+    let (old, lifecycle) = (current.lifecycle, new.lifecycle);
+    if old.archived && (!changed.is_empty() || lifecycle != old) {
+        return Err(UpdateError::Archived);
+    }
+    if !changed.is_empty() {
+        db::challenges::update_settings(&mut *conn, id, &new.settings).await?;
+        db::events::settings_changed(&mut *conn, id, user, &changed).await?;
+    }
+    if lifecycle.visibility != old.visibility {
+        db::challenges::set_visibility(&mut *conn, id, lifecycle.visibility).await?;
+        db::events::visibility_changed(&mut *conn, id, user, lifecycle.visibility).await?;
+    }
+    if lifecycle.paused != old.paused {
+        db::challenges::set_paused(&mut *conn, id, lifecycle.paused).await?;
+        let kind = match lifecycle.paused {
+            true => EventType::Paused,
+            false => EventType::Resumed,
+        };
+        db::events::challenge_event(&mut *conn, id, user, kind).await?;
+    }
+    if lifecycle.archived && !old.archived {
+        db::challenges::archive(&mut *conn, id).await?;
+        db::events::challenge_event(&mut *conn, id, user, EventType::Archived).await?;
+    }
+    Ok(())
 }

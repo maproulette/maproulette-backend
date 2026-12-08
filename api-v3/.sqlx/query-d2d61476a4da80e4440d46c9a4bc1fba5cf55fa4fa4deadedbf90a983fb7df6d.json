@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            c.name,\n            coalesce(c.description, '') AS \"description!\",\n            coalesce(c.instruction, '') AS \"instruction!\",\n            c.difficulty AS \"difficulty!\",\n            coalesce(c.checkin_comment, '') AS \"changeset_comment!\",\n            nullif(c.checkin_source, '') AS changeset_source,\n            nullif(c.info_link, '') AS info_url,\n            c.imagery,\n            c.metadata AS \"metadata: Json<BTreeMap<String, String>>\"\n        FROM challenges c\n        JOIN projects p ON p.id = c.parent_id\n        WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n        FOR UPDATE OF c\n        ",
+  "query": "\n        SELECT\n            c.name,\n            coalesce(c.description, '') AS \"description!\",\n            coalesce(c.instruction, '') AS \"instruction!\",\n            c.difficulty AS \"difficulty!\",\n            coalesce(c.checkin_comment, '') AS \"changeset_comment!\",\n            nullif(c.checkin_source, '') AS changeset_source,\n            nullif(c.info_link, '') AS info_url,\n            c.imagery,\n            c.metadata AS \"metadata: Json<BTreeMap<String, String>>\",\n            coalesce(c.enabled, false) AS \"public!\",\n            c.paused,\n            coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS \"archived!\"\n        FROM challenges c\n        JOIN projects p ON p.id = c.parent_id\n        WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n        FOR UPDATE OF c\n        ",
   "describe": {
     "columns": [
       {
@@ -76,6 +76,29 @@
             "name": "metadata"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "public!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "paused",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "paused"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "archived!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -92,8 +115,11 @@
       null,
       null,
       true,
-      false
+      false,
+      null,
+      false,
+      null
     ]
   },
-  "hash": "1f8b29f181bc3edc531f1cb39b71e42e86f3d4534902d1a8cce5266b514496ea"
+  "hash": "d2d61476a4da80e4440d46c9a4bc1fba5cf55fa4fa4deadedbf90a983fb7df6d"
 }

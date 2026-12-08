@@ -76,6 +76,49 @@ pub async fn settings_changed(
     Ok(())
 }
 
+/// Records a `visibility_changed` event, with the new visibility.
+pub async fn visibility_changed(
+    db: impl PgExecutor<'_>,
+    challenge: ChallengeId,
+    user: UserId,
+    visibility: Visibility,
+) -> Result<(), sqlx::Error> {
+    let visibility = match visibility {
+        Visibility::Public => "public",
+        Visibility::Unlisted => "unlisted",
+    };
+    sqlx::query!(
+        r#"
+        INSERT INTO events (challenge_id, user_id, type, data)
+        VALUES ($1, $2, 'visibility_changed', jsonb_build_object('visibility', $3::text))
+        "#,
+        challenge.0,
+        user.0,
+        visibility,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Records a challenge event that carries no data, such as `paused` or `archived`.
+pub async fn challenge_event(
+    db: impl PgExecutor<'_>,
+    challenge: ChallengeId,
+    user: UserId,
+    kind: EventType,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO events (challenge_id, user_id, type) VALUES ($1, $2, $3)",
+        challenge.0,
+        user.0,
+        kind.as_str(),
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Which events `list` returns. Empty lists and None mean no filter.
 pub struct EventFilter {
     pub challenges: Vec<ChallengeId>,

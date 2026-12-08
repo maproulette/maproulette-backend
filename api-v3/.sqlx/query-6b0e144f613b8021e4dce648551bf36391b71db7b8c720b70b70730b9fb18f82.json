@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT enabled FROM challenges c JOIN unnest($1::int[]) WITH ORDINALITY AS i(id, n) ON i.id = c.id ORDER BY i.n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "enabled"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6b0e144f613b8021e4dce648551bf36391b71db7b8c720b70b70730b9fb18f82"
+}

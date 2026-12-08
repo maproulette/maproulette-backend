@@ -5,8 +5,9 @@ use sqlx::types::Json;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::model::{
-    Challenge, ChallengeId, ChallengeSettings, CooperativeType, Difficulty, OsmUserId, Owner, Role,
-    TaskCounts, TaskId, UploadTarget, UserId, UserRef, Visibility,
+    Challenge, ChallengeId, ChallengeSettings, ChallengeState, CooperativeType, Difficulty,
+    Lifecycle, OsmUserId, Owner, Role, TaskCounts, TaskId, UploadTarget, UserId, UserRef,
+    Visibility,
 };
 
 struct ChallengeRow {
@@ -216,12 +217,12 @@ pub async fn create(
     Ok(id.map(ChallengeId))
 }
 
-/// Locks the challenge's row until the end of the transaction, and returns its settings.
-/// Returns None if it doesn't exist, or if it or its project was deleted.
-pub async fn settings_for_update(
+/// Locks the challenge's row until the end of the transaction, and returns its settings and
+/// lifecycle. Returns None if it doesn't exist, or if it or its project was deleted.
+pub async fn for_update(
     db: impl PgExecutor<'_>,
     id: ChallengeId,
-) -> Result<Option<ChallengeSettings>, sqlx::Error> {
+) -> Result<Option<ChallengeState>, sqlx::Error> {
     let row = sqlx::query!(
         r#"
         SELECT
@@ -233,7 +234,10 @@ pub async fn settings_for_update(
             nullif(c.checkin_source, '') AS changeset_source,
             nullif(c.info_link, '') AS info_url,
             c.imagery,
-            c.metadata AS "metadata: Json<BTreeMap<String, String>>"
+            c.metadata AS "metadata: Json<BTreeMap<String, String>>",
+            coalesce(c.enabled, false) AS "public!",
+            c.paused,
+            coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS "archived!"
         FROM challenges c
         JOIN projects p ON p.id = c.parent_id
         WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
@@ -243,16 +247,27 @@ pub async fn settings_for_update(
     )
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|r| ChallengeSettings {
-        name: r.name,
-        description: r.description,
-        instruction: r.instruction,
-        difficulty: difficulty(r.difficulty),
-        changeset_comment: r.changeset_comment,
-        changeset_source: r.changeset_source,
-        info_url: r.info_url,
-        imagery: r.imagery,
-        metadata: r.metadata.0,
+    Ok(row.map(|r| ChallengeState {
+        settings: ChallengeSettings {
+            name: r.name,
+            description: r.description,
+            instruction: r.instruction,
+            difficulty: difficulty(r.difficulty),
+            changeset_comment: r.changeset_comment,
+            changeset_source: r.changeset_source,
+            info_url: r.info_url,
+            imagery: r.imagery,
+            metadata: r.metadata.0,
+        },
+        lifecycle: Lifecycle {
+            visibility: if r.public {
+                Visibility::Public
+            } else {
+                Visibility::Unlisted
+            },
+            paused: r.paused,
+            archived: r.archived,
+        },
     }))
 }
 
@@ -280,6 +295,49 @@ pub async fn update_settings(
         settings.info_url,
         settings.imagery,
         Json(&settings.metadata) as _,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_visibility(
+    db: impl PgExecutor<'_>,
+    id: ChallengeId,
+    visibility: Visibility,
+) -> Result<(), sqlx::Error> {
+    let enabled = visibility == Visibility::Public;
+    sqlx::query!(
+        "UPDATE challenges SET enabled = $2 WHERE id = $1",
+        id.0,
+        enabled
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_paused(
+    db: impl PgExecutor<'_>,
+    id: ChallengeId,
+    paused: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE challenges SET paused = $2 WHERE id = $1",
+        id.0,
+        paused
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Archives the challenge. Clearing `system_archived_at` marks it as archived by its owner
+/// rather than by v2's stale job.
+pub async fn archive(db: impl PgExecutor<'_>, id: ChallengeId) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE challenges SET is_archived = true, system_archived_at = NULL WHERE id = $1",
+        id.0
     )
     .execute(db)
     .await?;
