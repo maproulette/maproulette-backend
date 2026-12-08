@@ -72,6 +72,8 @@ async fn translates_v2s_challenge() {
         UPDATE challenges SET
             name = 'Fix websites', description = 'About', instruction = '', difficulty = 3,
             checkin_comment = '#maproulette', checkin_source = NULL, info_link = '',
+            imagery = 'EsriWorldImagery',
+            metadata = '{"maproulette.org/overpass_query": "nwr[shop]"}', prioritized = true,
             cooperative_type = 1, last_task_refresh = '2026-11-01T00:00:00Z',
             bounding = ST_MakeEnvelope(-1, -2, 3, 4, 4326),
             completion_metrics = build_completion_metrics(14, 3, 2, 1, 1, 1, 1, 1, 1, 1, 2)
@@ -102,6 +104,8 @@ async fn translates_v2s_challenge() {
             "changeset_comment": "#maproulette",
             "changeset_source": null,
             "info_url": null,
+            "imagery": "EsriWorldImagery",
+            "metadata": {"maproulette.org/overpass_query": "nwr[shop]"},
             "visibility": "public",
             "paused": false,
             "archived": false,
@@ -122,6 +126,7 @@ async fn translates_v2s_challenge() {
                     "fixed": 4, "not_an_issue": 1, "already_fixed": 1, "cant_complete": 1,
                 },
             },
+            "prioritized": true,
             "bbox": [-1.0, -2.0, 3.0, 4.0],
             "cooperative": "tag_fix",
             "created_at": null,

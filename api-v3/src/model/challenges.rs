@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -14,11 +16,14 @@ pub struct Challenge {
     pub changeset_comment: Option<String>,
     pub changeset_source: Option<String>,
     pub info_url: Option<String>,
+    pub imagery: Option<String>,
+    pub metadata: BTreeMap<String, String>,
     pub visibility: Visibility,
     pub paused: bool,
     pub archived: bool,
     pub owner: Owner,
     pub counts: TaskCounts,
+    pub prioritized: bool,
     pub bbox: Option<[f64; 4]>,
     pub cooperative: Option<CooperativeType>,
     pub created_at: OffsetDateTime,

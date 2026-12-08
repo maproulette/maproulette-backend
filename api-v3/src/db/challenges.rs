@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use sqlx::PgExecutor;
+use sqlx::types::Json;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::model::{
@@ -15,6 +18,8 @@ struct ChallengeRow {
     changeset_comment: Option<String>,
     changeset_source: Option<String>,
     info_url: Option<String>,
+    imagery: Option<String>,
+    metadata: Json<BTreeMap<String, String>>,
     public: bool,
     paused: bool,
     archived: bool,
@@ -27,6 +32,7 @@ struct ChallengeRow {
     not_an_issue: i64,
     already_fixed: i64,
     cant_complete: i64,
+    prioritized: bool,
     west: Option<f64>,
     south: Option<f64>,
     east: Option<f64>,
@@ -58,6 +64,8 @@ impl From<ChallengeRow> for Challenge {
             changeset_comment: r.changeset_comment,
             changeset_source: r.changeset_source,
             info_url: r.info_url,
+            imagery: r.imagery,
+            metadata: r.metadata.0,
             visibility: if r.public {
                 Visibility::Public
             } else {
@@ -78,6 +86,7 @@ impl From<ChallengeRow> for Challenge {
                 already_fixed: r.already_fixed,
                 cant_complete: r.cant_complete,
             },
+            prioritized: r.prioritized,
             bbox,
             cooperative: match r.cooperative_type {
                 1 => Some(CooperativeType::TagFix),
@@ -123,6 +132,8 @@ pub async fn by_ids(
             nullif(c.checkin_comment, '') AS changeset_comment,
             nullif(c.checkin_source, '') AS changeset_source,
             nullif(c.info_link, '') AS info_url,
+            c.imagery,
+            c.metadata AS "metadata: Json<BTreeMap<String, String>>",
             coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS "public!",
             c.paused,
             coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS "archived!",
@@ -138,6 +149,7 @@ pub async fn by_ids(
             coalesce((m ->> 'falsePositive')::bigint, 0) AS "not_an_issue!",
             coalesce((m ->> 'alreadyFixed')::bigint, 0) AS "already_fixed!",
             coalesce((m ->> 'tooHard')::bigint, 0) AS "cant_complete!",
+            c.prioritized,
             ST_XMin(c.bounding) AS west,
             ST_YMin(c.bounding) AS south,
             ST_XMax(c.bounding) AS east,

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE challenges SET\n            name = 'Fix websites', description = 'About', instruction = '', difficulty = 3,\n            checkin_comment = '#maproulette', checkin_source = NULL, info_link = '',\n            imagery = 'EsriWorldImagery',\n            metadata = '{\"maproulette.org/overpass_query\": \"nwr[shop]\"}', prioritized = true,\n            cooperative_type = 1, last_task_refresh = '2026-11-01T00:00:00Z',\n            bounding = ST_MakeEnvelope(-1, -2, 3, 4, 4326),\n            completion_metrics = build_completion_metrics(14, 3, 2, 1, 1, 1, 1, 1, 1, 1, 2)\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "62a38c492406642eaf12b57f61e43a5514c96a1e2607d4450d2eba41e6da92e5"
+}

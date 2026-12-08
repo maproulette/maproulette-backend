@@ -1,6 +1,6 @@
 //! Challenges: `GET /challenges` and `GET /challenges/:id`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::State;
@@ -44,6 +44,15 @@ pub struct ChallengeDto {
     /// A link to more information, such as an organized editing page.
     #[schema(required = true)]
     info_url: Option<String>,
+    /// The recommended imagery to use when working on this challenge. The string must either
+    /// be an [editor layer index](https://github.com/osmlab/editor-layer-index) id, or a URL
+    /// template for a raster tile server (XYZ, TMS, WMS) using ELI's placeholder syntax.
+    #[schema(required = true)]
+    imagery: Option<String>,
+    /// Metadata that authors can add to the challenge for clients to read. These fields
+    /// are not interpreted by the backend. Keys should be namespaced to avoid collisions
+    /// (e.g. `maproulette.org/overpass_query` or `example.com/internal_mr_challenge_type`).
+    metadata: BTreeMap<String, String>,
     visibility: Visibility,
     /// Whether work on the challenge is paused (prevents anyone from resolving tasks).
     paused: bool,
@@ -54,6 +63,8 @@ pub struct ChallengeDto {
     /// Who the challenge belongs to.
     owner: OwnerDto,
     counts: CountsDto,
+    /// Whether tasks in this challenge have been assigned different priority levels.
+    prioritized: bool,
     /// The bounding box of the challenge's tasks, as `[west, south, east, north]`.
     #[schema(required = true)]
     bbox: Option<[f64; 4]>,
@@ -122,6 +133,8 @@ impl From<Challenge> for ChallengeDto {
             changeset_comment: c.changeset_comment,
             changeset_source: c.changeset_source,
             info_url: c.info_url,
+            imagery: c.imagery,
+            metadata: c.metadata,
             visibility: c.visibility,
             paused: c.paused,
             archived: c.archived,
@@ -129,6 +142,7 @@ impl From<Challenge> for ChallengeDto {
                 Owner::User(u) => OwnerDto::User(u.into()),
             },
             counts: c.counts.into(),
+            prioritized: c.prioritized,
             bbox: c.bbox,
             cooperative: c.cooperative.map(|t| match t {
                 CooperativeType::TagFix => CooperativeDto::TagFix,
