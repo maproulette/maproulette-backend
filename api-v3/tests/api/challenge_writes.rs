@@ -1,13 +1,13 @@
-//! Tests for `POST /challenges`.
+//! Tests for `POST /challenges` and `PATCH /challenges/:id`.
 
 use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
 use maproulette::auth::token::Token;
-use maproulette::model::ProjectId;
+use maproulette::model::{ChallengeId, ProjectId, Role};
 
 use crate::utils::play::now_ms;
-use crate::utils::{ORIGIN, TestApp, TestResponse, User, send};
+use crate::utils::{Grantee, ORIGIN, Object, TestApp, TestResponse, User, send};
 
 struct Fixture {
     app: TestApp,
@@ -40,6 +40,45 @@ impl Fixture {
         let res = self.create(body).await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.json());
         res.json()
+    }
+
+    /// Creates a challenge with `new_challenge()`'s settings, and returns its id.
+    async fn challenge(&self) -> ChallengeId {
+        ChallengeId(
+            self.create_ok(new_challenge()).await["id"]
+                .as_i64()
+                .unwrap() as i32,
+        )
+    }
+
+    async fn patch_with(&self, token: &Token, id: ChallengeId, body: Value) -> TestResponse {
+        let req = self
+            .app
+            .request(Method::PATCH, &format!("/api/v3/challenges/{id}"));
+        send(req.bearer_auth(token.as_str()).json(&body)).await
+    }
+
+    async fn patch(&self, id: ChallengeId, body: Value) -> TestResponse {
+        self.patch_with(&self.token, id, body).await
+    }
+
+    async fn patch_ok(&self, id: ChallengeId, body: Value) -> Value {
+        let res = self.patch(id, body).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.json());
+        res.json()
+    }
+
+    /// The challenge's events, other than `challenge_created`, as `(type, data)`.
+    async fn events(&self, id: ChallengeId) -> Vec<(String, Option<Value>)> {
+        sqlx::query!(
+            "SELECT type, data FROM events \
+             WHERE challenge_id = $1 AND type <> 'challenge_created' ORDER BY id",
+            id.0
+        )
+        .map(|r| (r.r#type, r.data))
+        .fetch_all(&self.app.db)
+        .await
+        .unwrap()
     }
 
     async fn challenge_count(&self) -> i64 {
@@ -269,4 +308,175 @@ async fn fails_without_a_home_project() {
         .exec("DELETE FROM projects WHERE id = $1", f.home.0.into())
         .await;
     fails().await;
+}
+
+#[tokio::test]
+async fn patch_changes_settings_and_records_which() {
+    let f = Fixture::new().await;
+    let id = f
+        .create_ok(json!({
+            "name": "Fix websites",
+            "description": "About",
+            "instruction": "Check {{website}}",
+            "difficulty": "normal",
+            "changeset_comment": "#maproulette",
+            "changeset_source": "survey",
+            "metadata": {"a": "1", "b": "2"},
+        }))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let id = ChallengeId(id as i32);
+    let body = f
+        .patch_ok(
+            id,
+            json!({
+                "name": " Fix shop websites ",
+                "description": "About",
+                "difficulty": "expert",
+                "changeset_source": null,
+                "imagery": "Bing",
+                "metadata": {"a": null, "c": "3"},
+            }),
+        )
+        .await;
+    assert_eq!(body["name"], "Fix shop websites");
+    assert_eq!(body["description"], "About");
+    assert_eq!(body["difficulty"], "expert");
+    assert_eq!(body["changeset_source"], Value::Null);
+    assert_eq!(body["imagery"], "Bing");
+    assert_eq!(body["metadata"], json!({"b": "2", "c": "3"}));
+    assert_eq!(
+        f.app.get(&format!("/api/v3/challenges/{id}")).await.json(),
+        body
+    );
+    assert_eq!(
+        f.events(id).await,
+        [(
+            "settings_changed".into(),
+            Some(
+                json!({"fields": ["name", "difficulty", "changeset_source", "imagery", "metadata"]})
+            )
+        )]
+    );
+
+    let row = sqlx::query!(
+        "SELECT difficulty, checkin_source FROM challenges WHERE id = $1",
+        id.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(row.difficulty, Some(3));
+    assert_eq!(row.checkin_source, None);
+}
+
+#[tokio::test]
+async fn patch_without_changes_records_nothing() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let before = f.app.get(&format!("/api/v3/challenges/{id}")).await.json();
+    assert_eq!(f.patch_ok(id, json!({})).await, before);
+    let same = json!({"name": "Fix websites", "difficulty": "normal", "info_url": "", "metadata": {"x": null}});
+    assert_eq!(f.patch_ok(id, same).await, before);
+    assert_eq!(f.events(id).await, []);
+}
+
+#[tokio::test]
+async fn patch_rejects_invalid_changes() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    for body in [
+        json!({"name": null}),
+        json!({"description": ""}),
+        json!({"imagery": "http://tiles.example.com/{z}/{x}/{y}.png"}),
+        json!({"metadata": null}),
+        json!({"blurb": "dropped"}),
+        json!({"visibility": "public"}),
+    ] {
+        let res = f.patch(id, body.clone()).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    assert_eq!(f.events(id).await, []);
+}
+
+#[tokio::test]
+async fn metadata_limits_apply_when_metadata_changes() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let many: serde_json::Map<String, Value> =
+        (0..50).map(|i| (format!("k{i}"), json!("v"))).collect();
+    f.patch_ok(id, json!({"metadata": many})).await;
+    let res = f.patch(id, json!({"metadata": {"one_more": "v"}})).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(res.json()["errors"][0]["pointer"], "/metadata");
+
+    // a challenge that is already over the metadata size limit
+    sqlx::query!(
+        "UPDATE challenges SET metadata = jsonb_build_object('q', repeat('x', 70000)) \
+         WHERE id = $1",
+        id.0
+    )
+    .execute(&f.app.db)
+    .await
+    .unwrap();
+    f.patch_ok(id, json!({"name": "Renamed"})).await;
+    let res = f.patch(id, json!({"metadata": {"other": "v"}})).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+    f.patch_ok(id, json!({"metadata": {"q": "short"}})).await;
+}
+
+#[tokio::test]
+async fn patch_needs_write_access() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let path = format!("/api/v3/challenges/{id}");
+    let body = json!({"name": "Renamed"});
+
+    let res = send(f.app.request(Method::PATCH, &path).json(&body)).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+
+    let (read_only, _) = f.app.credential(&f.user, "pat", &["challenges:read"]).await;
+    let res = f.patch_with(&read_only, id, body.clone()).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    let other = f.app.user().await;
+    let (token, _) = f.app.credential(&other, "pat", &["challenges:write"]).await;
+    assert_eq!(
+        f.patch_with(&token, id, body.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    f.app
+        .grant(Grantee::User(other.id), Role::Read, Object::Challenge(id))
+        .await;
+    assert_eq!(
+        f.patch_with(&token, id, body.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    f.app
+        .grant(Grantee::User(other.id), Role::Write, Object::Challenge(id))
+        .await;
+    assert_eq!(
+        f.patch_with(&token, id, body.clone()).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(f.events(id).await.len(), 1);
+}
+
+#[tokio::test]
+async fn patch_of_a_missing_challenge_is_a_404() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let body = json!({"name": "Renamed"});
+    assert_eq!(
+        f.patch(ChallengeId(id.0 + 1000), body.clone()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    f.app
+        .exec(
+            "UPDATE challenges SET deleted = true WHERE id = $1",
+            id.0.into(),
+        )
+        .await;
+    assert_eq!(f.patch(id, body).await.status, StatusCode::NOT_FOUND);
 }

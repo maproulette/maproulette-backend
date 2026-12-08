@@ -55,6 +55,60 @@ pub struct ChallengeSettings {
     pub metadata: BTreeMap<String, String>,
 }
 
+impl ChallengeSettings {
+    /// Returns the settings with the change applied, and the names of the
+    /// fields whose values changed.
+    pub fn apply(&self, change: SettingsChange) -> (ChallengeSettings, Vec<&'static str>) {
+        let mut s = self.clone();
+        let mut changed = Vec::new();
+        let mut set = |name: &'static str, differs: bool| {
+            if differs {
+                changed.push(name);
+            }
+        };
+        set("name", replace(&mut s.name, change.name));
+        set(
+            "description",
+            replace(&mut s.description, change.description),
+        );
+        set(
+            "instruction",
+            replace(&mut s.instruction, change.instruction),
+        );
+        set("difficulty", replace(&mut s.difficulty, change.difficulty));
+        set(
+            "changeset_comment",
+            replace(&mut s.changeset_comment, change.changeset_comment),
+        );
+        set(
+            "changeset_source",
+            replace(&mut s.changeset_source, change.changeset_source),
+        );
+        set("info_url", replace(&mut s.info_url, change.info_url));
+        set("imagery", replace(&mut s.imagery, change.imagery));
+        let mut metadata = s.metadata.clone();
+        for (key, value) in change.metadata {
+            match value {
+                Some(v) => metadata.insert(key, v),
+                None => metadata.remove(&key),
+            };
+        }
+        set("metadata", replace(&mut s.metadata, Some(metadata)));
+        (s, changed)
+    }
+}
+
+/// Sets `field` to `value` if there is one, and returns whether it changed.
+fn replace<T: PartialEq>(field: &mut T, value: Option<T>) -> bool {
+    match value {
+        Some(v) if *field != v => {
+            *field = v;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Settings provided when updating a challenge via PATCH. If a field
 /// is set to `None` (absent in the request JSON), we leave it unchanged;
 /// if it's `Some(None)` (explicitly nulled in the JSON), we clear it.
@@ -107,5 +161,71 @@ pub struct TaskCounts {
 impl TaskCounts {
     pub fn resolved(&self) -> i64 {
         self.fixed + self.not_an_issue + self.already_fixed + self.cant_complete
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> ChallengeSettings {
+        ChallengeSettings {
+            name: "Fix websites".into(),
+            description: "About".into(),
+            instruction: "Check {{website}}".into(),
+            difficulty: Difficulty::Easy,
+            changeset_comment: "#maproulette".into(),
+            changeset_source: Some("survey".into()),
+            info_url: None,
+            imagery: None,
+            metadata: [("a".into(), "1".into()), ("b".into(), "2".into())].into(),
+        }
+    }
+
+    #[test]
+    fn an_empty_change_changes_nothing() {
+        let (s, changed) = settings().apply(SettingsChange::default());
+        assert_eq!(s, settings());
+        assert!(changed.is_empty());
+    }
+
+    #[test]
+    fn names_only_the_fields_whose_values_changed() {
+        let (s, changed) = settings().apply(SettingsChange {
+            name: Some("Fix websites".into()),
+            difficulty: Some(Difficulty::Expert),
+            changeset_source: Some(None),
+            info_url: Some(None),
+            imagery: Some(Some("Bing".into())),
+            ..SettingsChange::default()
+        });
+        assert_eq!(changed, ["difficulty", "changeset_source", "imagery"]);
+        assert_eq!(s.difficulty, Difficulty::Expert);
+        assert_eq!(s.changeset_source, None);
+        assert_eq!(s.imagery.as_deref(), Some("Bing"));
+    }
+
+    #[test]
+    fn merges_metadata_by_key() {
+        let (s, changed) = settings().apply(SettingsChange {
+            metadata: [
+                ("a".into(), None),
+                ("c".into(), Some("3".into())),
+                ("missing".into(), None),
+            ]
+            .into(),
+            ..SettingsChange::default()
+        });
+        assert_eq!(changed, ["metadata"]);
+        assert_eq!(
+            s.metadata,
+            [("b".into(), "2".into()), ("c".into(), "3".into())].into()
+        );
+
+        let (_, changed) = settings().apply(SettingsChange {
+            metadata: [("a".into(), Some("1".into())), ("x".into(), None)].into(),
+            ..SettingsChange::default()
+        });
+        assert!(changed.is_empty());
     }
 }

@@ -55,6 +55,27 @@ pub async fn challenge_created(
     Ok(())
 }
 
+/// Records a `settings_changed` event, naming the fields that changed.
+pub async fn settings_changed(
+    db: impl PgExecutor<'_>,
+    challenge: ChallengeId,
+    user: UserId,
+    fields: &[&str],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        INSERT INTO events (challenge_id, user_id, type, data)
+        VALUES ($1, $2, 'settings_changed', jsonb_build_object('fields', $3::text[]))
+        "#,
+        challenge.0,
+        user.0,
+        fields as &[&str],
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Which events `list` returns. Empty lists and None mean no filter.
 pub struct EventFilter {
     pub challenges: Vec<ChallengeId>,

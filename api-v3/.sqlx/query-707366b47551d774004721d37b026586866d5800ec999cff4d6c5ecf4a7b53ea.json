@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE challenges SET\n            name = $2, description = $3, instruction = $4, difficulty = $5,\n            checkin_comment = $6, checkin_source = $7, info_link = $8, imagery = $9,\n            metadata = $10\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "707366b47551d774004721d37b026586866d5800ec999cff4d6c5ecf4a7b53ea"
+}

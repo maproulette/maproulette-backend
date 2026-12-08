@@ -37,6 +37,20 @@ pub fn create_challenge(p: &Principal) -> Result<(), Error> {
     p.require_scope(Scope::ChallengesWrite)
 }
 
+/// Is this user allowed to change the challenge's settings?
+pub fn update_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Error> {
+    let ChallengeAccess::Found { granted, superuser } = access else {
+        return Err(Error::NotFound);
+    };
+    p.require_scope(Scope::ChallengesWrite)?;
+    match effective_role(granted, superuser) {
+        Some(role) if role.satisfies(Role::Write) => Ok(()),
+        _ => Err(Error::Forbidden(
+            "Changing a challenge needs write access to it",
+        )),
+    }
+}
+
 /// Returns the user whose granted roles apply when this caller lists challenges, or None if the
 /// list should hold only public challenges. Filtering by `role` needs a signed-in caller who
 /// can read challenges.
@@ -187,6 +201,36 @@ mod tests {
                 outcome(create_challenge(&principal)),
                 expected,
                 "{principal:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn update_challenge_needs_write_and_the_scope() {
+        use ChallengeAccess::NotFound;
+        let write = [Scope::ChallengesWrite];
+        let read = [Scope::ChallengesRead];
+        let cases = [
+            (session(), NotFound, "not found"),
+            (session(), granted(None), "forbidden"),
+            (session(), granted(Some(Role::Read)), "forbidden"),
+            (session(), granted(Some(Role::Write)), "allowed"),
+            (session(), granted(Some(Role::Owner)), "allowed"),
+            (session(), superuser(), "allowed"),
+            (token(&write), granted(Some(Role::Write)), "allowed"),
+            (token(&write), granted(Some(Role::Read)), "forbidden"),
+            (
+                token(&read),
+                granted(Some(Role::Owner)),
+                "insufficient scope",
+            ),
+            (token(&[]), NotFound, "not found"),
+        ];
+        for (principal, access, expected) in cases {
+            assert_eq!(
+                outcome(update_challenge(&principal, access)),
+                expected,
+                "{principal:?} with {access:?}"
             );
         }
     }

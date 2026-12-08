@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE challenges SET metadata = jsonb_build_object('q', repeat('x', 70000)) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a43f5833385f9f5acb25bab1d2df495b9aee2b0b01d84cd6c2beb02fa8422fac"
+}

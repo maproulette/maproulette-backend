@@ -1,7 +1,5 @@
-mod challenge_tasks;
-// `ChallengePatch` has no users until PATCH /challenges lands
-#[cfg_attr(not(test), expect(dead_code))]
 mod challenge_settings;
+mod challenge_tasks;
 mod challenges;
 mod drain;
 mod events;
@@ -11,8 +9,6 @@ mod health;
 mod me;
 mod ndjson;
 mod pagination;
-// `Patch` has no users until the challenge endpoints land.
-#[cfg_attr(not(test), expect(dead_code))]
 mod patch;
 mod tokens;
 mod users;
@@ -98,7 +94,7 @@ fn probes() -> OpenApiRouter<AppState> {
 fn authenticated() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(challenges::list, challenges::create))
-        .routes(routes!(challenges::get))
+        .routes(routes!(challenges::get, challenges::update))
         .routes(routes!(events::list))
         .routes(routes!(me::me))
         .routes(routes!(tokens::list, tokens::create))

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT difficulty, checkin_source FROM challenges WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "difficulty",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "difficulty"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "checkin_source",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "checkin_source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "ff6aa05193bdffba4502c37487da79ba0b3deb06a5c0d148dc3ab67d0ff67fbf"
+}

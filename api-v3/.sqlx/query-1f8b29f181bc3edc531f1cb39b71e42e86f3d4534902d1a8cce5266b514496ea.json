@@ -1,0 +1,99 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            c.name,\n            coalesce(c.description, '') AS \"description!\",\n            coalesce(c.instruction, '') AS \"instruction!\",\n            c.difficulty AS \"difficulty!\",\n            coalesce(c.checkin_comment, '') AS \"changeset_comment!\",\n            nullif(c.checkin_source, '') AS changeset_source,\n            nullif(c.info_link, '') AS info_url,\n            c.imagery,\n            c.metadata AS \"metadata: Json<BTreeMap<String, String>>\"\n        FROM challenges c\n        JOIN projects p ON p.id = c.parent_id\n        WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n        FOR UPDATE OF c\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "description!",
+        "type_info": "Varchar",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "instruction!",
+        "type_info": "Varchar",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "difficulty!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "difficulty"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "changeset_comment!",
+        "type_info": "Varchar",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "changeset_source",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "info_url",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "imagery",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "imagery"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "metadata: Json<BTreeMap<String, String>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "metadata"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      true,
+      null,
+      null,
+      null,
+      true,
+      false
+    ]
+  },
+  "hash": "1f8b29f181bc3edc531f1cb39b71e42e86f3d4534902d1a8cce5266b514496ea"
+}

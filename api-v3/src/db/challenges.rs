@@ -186,11 +186,6 @@ pub async fn create(
     user: UserId,
     settings: &ChallengeSettings,
 ) -> Result<Option<ChallengeId>, sqlx::Error> {
-    let difficulty = match settings.difficulty {
-        Difficulty::Easy => 1,
-        Difficulty::Normal => 2,
-        Difficulty::Expert => 3,
-    };
     // the join on lower(name) uses idx_projects_name. Checking the owner too means a project
     // someone else named Home_<id> can't receive the challenge.
     let id = sqlx::query_scalar!(
@@ -209,7 +204,7 @@ pub async fn create(
         settings.name,
         settings.description,
         settings.instruction,
-        difficulty,
+        difficulty_code(settings.difficulty),
         settings.changeset_comment,
         settings.changeset_source,
         settings.info_url,
@@ -219,6 +214,93 @@ pub async fn create(
     .fetch_optional(db)
     .await?;
     Ok(id.map(ChallengeId))
+}
+
+/// Locks the challenge's row until the end of the transaction, and returns its settings.
+/// Returns None if it doesn't exist, or if it or its project was deleted.
+pub async fn settings_for_update(
+    db: impl PgExecutor<'_>,
+    id: ChallengeId,
+) -> Result<Option<ChallengeSettings>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"
+        SELECT
+            c.name,
+            coalesce(c.description, '') AS "description!",
+            coalesce(c.instruction, '') AS "instruction!",
+            c.difficulty AS "difficulty!",
+            coalesce(c.checkin_comment, '') AS "changeset_comment!",
+            nullif(c.checkin_source, '') AS changeset_source,
+            nullif(c.info_link, '') AS info_url,
+            c.imagery,
+            c.metadata AS "metadata: Json<BTreeMap<String, String>>"
+        FROM challenges c
+        JOIN projects p ON p.id = c.parent_id
+        WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
+        FOR UPDATE OF c
+        "#,
+        id.0
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|r| ChallengeSettings {
+        name: r.name,
+        description: r.description,
+        instruction: r.instruction,
+        difficulty: difficulty(r.difficulty),
+        changeset_comment: r.changeset_comment,
+        changeset_source: r.changeset_source,
+        info_url: r.info_url,
+        imagery: r.imagery,
+        metadata: r.metadata.0,
+    }))
+}
+
+/// Writes all of the challenge's settings.
+pub async fn update_settings(
+    db: impl PgExecutor<'_>,
+    id: ChallengeId,
+    settings: &ChallengeSettings,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        UPDATE challenges SET
+            name = $2, description = $3, instruction = $4, difficulty = $5,
+            checkin_comment = $6, checkin_source = $7, info_link = $8, imagery = $9,
+            metadata = $10
+        WHERE id = $1
+        "#,
+        id.0,
+        settings.name,
+        settings.description,
+        settings.instruction,
+        difficulty_code(settings.difficulty),
+        settings.changeset_comment,
+        settings.changeset_source,
+        settings.info_url,
+        settings.imagery,
+        Json(&settings.metadata) as _,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+fn difficulty(code: i32) -> Difficulty {
+    match code {
+        1 => Difficulty::Easy,
+        2 => Difficulty::Normal,
+        3 => Difficulty::Expert,
+        d => panic!("invalid challenge difficulty {d}"),
+    }
+}
+
+fn difficulty_code(d: Difficulty) -> i32 {
+    match d {
+        Difficulty::Easy => 1,
+        Difficulty::Normal => 2,
+        Difficulty::Expert => 3,
+    }
 }
 
 /// The challenge the task is in, if the task exists or has events. v2 deleted tasks when it

@@ -24,3 +24,16 @@ pub async fn create(
     db::events::challenge_created(&mut *conn, id, user, &settings.name).await?;
     Ok(id)
 }
+
+/// Writes the challenge's new settings, and records `settings_changed` naming the `changed`
+/// fields. Callers skip it when nothing changed, so that no event is recorded.
+pub async fn update_settings(
+    conn: &mut PgConnection,
+    id: ChallengeId,
+    user: UserId,
+    settings: &ChallengeSettings,
+    changed: &[&str],
+) -> Result<(), sqlx::Error> {
+    db::challenges::update_settings(&mut *conn, id, settings).await?;
+    db::events::settings_changed(&mut *conn, id, user, changed).await
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO events (challenge_id, user_id, type, data)\n        VALUES ($1, $2, 'settings_changed', jsonb_build_object('fields', $3::text[]))\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3127b98ec9cdaf79d218291b52320e2a61f25d589b43574750a748fbc2e26a9f"
+}
