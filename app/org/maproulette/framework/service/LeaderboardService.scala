@@ -585,10 +585,6 @@ class LeaderboardService @Inject() (
             ConditionalFilterParameter(
               BaseParameter("enabled", None, Operator.BOOL, table = Some("c")),
               includeOnlyIfTrue = params.onlyEnabled
-            ),
-            ConditionalFilterParameter(
-              BaseParameter("enabled", None, Operator.BOOL, table = Some("p")),
-              includeOnlyIfTrue = params.onlyEnabled
             )
           )
         )

@@ -492,8 +492,7 @@ CREATE FUNCTION public.mark_dirty_on_project_change() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-IF OLD.deleted IS NOT DISTINCT FROM NEW.deleted
-AND OLD.enabled IS NOT DISTINCT FROM NEW.enabled THEN
+IF OLD.deleted IS NOT DISTINCT FROM NEW.deleted THEN
 RETURN NEW;
 END IF;
 
@@ -933,7 +932,7 @@ AND t.status IN (0, 3, 6)
 AND t.archived = FALSE
 AND c.deleted = FALSE AND c.enabled = TRUE AND c.is_archived = FALSE
 AND c.paused = FALSE
-AND p.deleted = FALSE AND p.enabled = TRUE
+AND p.deleted = FALSE
 GROUP BY 2, 3;
 GET DIAGNOSTICS n = ROW_COUNT;
 total := total + n;
@@ -1054,7 +1053,7 @@ AND t.status IN (0, 3, 6)
 AND t.archived = FALSE
 AND c.deleted = FALSE AND c.enabled = TRUE AND c.is_archived = FALSE
 AND c.paused = FALSE
-AND p.deleted = FALSE AND p.enabled = TRUE
+AND p.deleted = FALSE
 HAVING COUNT(*) > 0;
 END;
 $$;
@@ -1827,6 +1826,16 @@ COMMENT ON COLUMN public.challenges.task_widget_layout IS 'The challenges.task_w
 --
 
 COMMENT ON COLUMN public.challenges.is_global IS 'The challenges.is_global represents if a challenge is classified as global, currently a challenge is classified as global if it is wider than 180 degrees (half the map width) or taller than 90 degrees (half the map height).';
+
+
+--
+-- Name: challenges_hidden_by_project; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.challenges_hidden_by_project (
+    challenge_id integer NOT NULL,
+    enabled boolean NOT NULL
+);
 
 
 --
@@ -3408,6 +3417,14 @@ ALTER TABLE ONLY public.challenge_snapshots
 
 
 --
+-- Name: challenges_hidden_by_project challenges_hidden_by_project_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.challenges_hidden_by_project
+    ADD CONSTRAINT challenges_hidden_by_project_pkey PRIMARY KEY (challenge_id);
+
+
+--
 -- Name: challenges challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4495,7 +4512,7 @@ CREATE TRIGGER mark_dirty_on_challenge_change_trigger AFTER UPDATE OF deleted, e
 -- Name: projects mark_dirty_on_project_change_trigger; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER mark_dirty_on_project_change_trigger AFTER UPDATE OF deleted, enabled ON public.projects FOR EACH ROW EXECUTE FUNCTION public.mark_dirty_on_project_change();
+CREATE TRIGGER mark_dirty_on_project_change_trigger AFTER UPDATE OF deleted ON public.projects FOR EACH ROW EXECUTE FUNCTION public.mark_dirty_on_project_change();
 
 
 --

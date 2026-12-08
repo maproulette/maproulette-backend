@@ -22,7 +22,7 @@ impl Fixture {
         let project = app.project().await;
         let challenge = app.challenge(project).await;
         sqlx::query!(
-            "UPDATE projects SET enabled = true, owner_id = $2 WHERE id = $1",
+            "UPDATE projects SET owner_id = $2 WHERE id = $1",
             project.0,
             owner.osm_id.0,
         )
@@ -144,14 +144,26 @@ async fn anyone_can_read_unlisted_challenges() {
     f.update("UPDATE challenges SET enabled = false WHERE id = $1")
         .await;
     assert_eq!(f.get().await["visibility"], "unlisted");
+}
 
-    f.update("UPDATE challenges SET enabled = true WHERE id = $1")
-        .await;
+#[tokio::test]
+async fn projects_do_not_affect_visibility() {
+    let f = Fixture::new().await;
     f.app
         .exec(
             "UPDATE projects SET enabled = false WHERE id = $1",
             f.project.0.into(),
         )
+        .await;
+    assert_eq!(f.get().await["visibility"], "public");
+
+    f.app
+        .exec(
+            "UPDATE projects SET enabled = true WHERE id = $1",
+            f.project.0.into(),
+        )
+        .await;
+    f.update("UPDATE challenges SET enabled = false WHERE id = $1")
         .await;
     assert_eq!(f.get().await["visibility"], "unlisted");
 }
@@ -284,17 +296,6 @@ fn ids(page: &Value) -> Vec<i32> {
         .collect()
 }
 
-/// A project that's enabled, so its enabled challenges are public.
-async fn public_project(app: &TestApp) -> ProjectId {
-    let project = app.project().await;
-    app.exec(
-        "UPDATE projects SET enabled = true WHERE id = $1",
-        project.0.into(),
-    )
-    .await;
-    project
-}
-
 /// A challenge in the project, enabled or not.
 async fn challenge(app: &TestApp, project: ProjectId, enabled: bool) -> ChallengeId {
     let id = app.challenge(project).await;
@@ -312,7 +313,7 @@ async fn challenge(app: &TestApp, project: ProjectId, enabled: bool) -> Challeng
 #[tokio::test]
 async fn lists_public_challenges_and_unlisted_ones_with_a_role() {
     let app = TestApp::spawn().await;
-    let project = public_project(&app).await;
+    let project = app.project().await;
     let public = challenge(&app, project, true).await;
     let unlisted = challenge(&app, project, false).await;
     let deleted = challenge(&app, project, true).await;
@@ -321,9 +322,22 @@ async fn lists_public_challenges_and_unlisted_ones_with_a_role() {
         deleted.0.into(),
     )
     .await;
-    // enabled, but its project isn't
-    let hidden = app.project().await;
-    challenge(&app, hidden, true).await;
+    // in a disabled project, which doesn't hide it
+    let disabled = app.project().await;
+    app.exec(
+        "UPDATE projects SET enabled = false WHERE id = $1",
+        disabled.0.into(),
+    )
+    .await;
+    let also_public = challenge(&app, disabled, true).await;
+    // enabled, but its project is deleted
+    let gone = app.project().await;
+    app.exec(
+        "UPDATE projects SET deleted = true WHERE id = $1",
+        gone.0.into(),
+    )
+    .await;
+    challenge(&app, gone, true).await;
 
     let user = app.user().await;
     app.grant(
@@ -336,26 +350,24 @@ async fn lists_public_challenges_and_unlisted_ones_with_a_role() {
     app.make_superuser(superuser.id).await;
     let (token, _) = app.credential(&user, "pat", &["challenges:write"]).await;
 
-    assert_eq!(list_ids(&app, Caller::Anonymous, "").await, [public.0]);
-    let both = [unlisted.0, public.0];
-    assert_eq!(list_ids(&app, Caller::Session(&user), "").await, both);
-    assert_eq!(
-        list_ids(&app, Caller::Token(token.as_str()), "").await,
-        both
-    );
+    let public_ids = [also_public.0, public.0];
+    assert_eq!(list_ids(&app, Caller::Anonymous, "").await, public_ids);
+    let all = [also_public.0, unlisted.0, public.0];
+    assert_eq!(list_ids(&app, Caller::Session(&user), "").await, all);
+    assert_eq!(list_ids(&app, Caller::Token(token.as_str()), "").await, all);
     assert_eq!(
         list_ids(&app, Caller::Session(&superuser), "").await,
-        [public.0]
+        public_ids
     );
 }
 
 #[tokio::test]
 async fn role_filter_counts_only_granted_roles() {
     let app = TestApp::spawn().await;
-    let mine = public_project(&app).await;
+    let mine = app.project().await;
     let a = challenge(&app, mine, true).await;
     let b = challenge(&app, mine, false).await;
-    let other = public_project(&app).await;
+    let other = app.project().await;
     let c = challenge(&app, other, true).await;
     challenge(&app, other, true).await;
 
@@ -385,7 +397,7 @@ async fn role_filter_counts_only_granted_roles() {
 #[tokio::test]
 async fn filters_by_visibility_and_archiving() {
     let app = TestApp::spawn().await;
-    let project = public_project(&app).await;
+    let project = app.project().await;
     let public = challenge(&app, project, true).await;
     let unlisted = challenge(&app, project, false).await;
     let archived = challenge(&app, project, true).await;
@@ -431,7 +443,7 @@ async fn filters_by_visibility_and_archiving() {
 #[tokio::test]
 async fn searches_names_word_by_word() {
     let app = TestApp::spawn().await;
-    let project = public_project(&app).await;
+    let project = app.project().await;
     let mut c = Vec::new();
     for (name, description) in [
         ("Roads", "Sidewalk gaps"),
@@ -486,7 +498,7 @@ async fn searches_names_word_by_word() {
 #[tokio::test]
 async fn pages_through_challenges() {
     let app = TestApp::spawn().await;
-    let project = public_project(&app).await;
+    let project = app.project().await;
     let mut expected = Vec::new();
     for _ in 0..5 {
         expected.push(challenge(&app, project, true).await.0);

@@ -1555,7 +1555,7 @@ class ChallengeDAL @Inject() (
                       INNER JOIN projects p ON p.id = c.parent_id
                       WHERE c.deleted = false AND p.deleted = false
                       ${this.searchField("c.name")}
-                      ${this.enabled(onlyEnabled, "p")} ${this.enabled(onlyEnabled, "c")}
+                      ${this.enabled(onlyEnabled, "c")}
                       ${this.parentFilter(parentId)}
                       ${this.order(Some(orderColumn), orderDirection, "c", true)}
                       LIMIT ${this.sqlLimit(limit)} OFFSET {offset}"""
@@ -1574,7 +1574,7 @@ class ChallengeDAL @Inject() (
     } else {
       this.withMRConnection { implicit c =>
         val words         = SQLUtils.wordMatch("c.name", query)
-        val enabledClause = if (onlyEnabled) "AND c.enabled AND p.enabled" else ""
+        val enabledClause = if (onlyEnabled) "AND c.enabled" else ""
         SQL(s"""SELECT ${this.retrieveColumns} FROM challenges c
                INNER JOIN projects p ON p.id = c.parent_id
                WHERE NOT c.deleted AND NOT p.deleted AND NOT c.is_archived AND NOT p.is_archived
@@ -1623,7 +1623,7 @@ class ChallengeDAL @Inject() (
                       INNER JOIN projects p ON p.id = c.parent_id
                       LEFT OUTER JOIN virtual_project_challenges vp ON c.id = vp.challenge_id
                       WHERE c.deleted = false AND p.deleted = false
-                      ${this.enabled(onlyEnabled, "p")} ${this.enabled(onlyEnabled, "c")}
+                      ${this.enabled(onlyEnabled, "c")}
                       ${projectFilter}
                       ${this.getLongListFilter(challengeIds, "c.id")}
                       ${ownerId.map(id => s"AND c.owner_id = $id").getOrElse("")}
@@ -1658,7 +1658,7 @@ class ChallengeDAL @Inject() (
                         INNER JOIN projects p ON p.id = c.parent_id
                         WHERE 1=1
                         ${this.searchField("c.name")}
-                        ${this.enabled(onlyEnabled, "p")} ${this.enabled(onlyEnabled, "c")}
+                        ${this.enabled(onlyEnabled, "c")}
                         ${this.parentFilter(parentId)}
                         ${this.order(Some(orderColumn), orderDirection, "c", true)}
                         LIMIT ${this.sqlLimit(limit)} OFFSET {offset}"""
@@ -1687,8 +1687,7 @@ class ChallengeDAL @Inject() (
       val query =
         s"""SELECT ${this.retrieveColumns} FROM challenges c
                       INNER JOIN projects p ON p.id = c.parent_id
-                      WHERE c.featured = TRUE ${this.enabled(enabledOnly, "c")} ${this
-          .enabled(enabledOnly, "p")}
+                      WHERE c.featured = TRUE ${this.enabled(enabledOnly, "c")}
                       AND c.deleted = false and p.deleted = false
                       AND (c.status = ${Challenge.STATUS_READY})
                       AND c.requires_local = false
@@ -1717,7 +1716,7 @@ class ChallengeDAL @Inject() (
         s"""SELECT ${this.retrieveColumns} FROM challenges c
                       INNER JOIN projects p ON p.id = c.parent_id
                       WHERE c.deleted = false and p.deleted = false
-                      ${this.enabled(enabledOnly, "c")} ${this.enabled(enabledOnly, "p")}
+                      ${this.enabled(enabledOnly, "c")}
                       AND (c.status = ${Challenge.STATUS_READY})
                       AND c.requires_local = false
                       ORDER BY popularity DESC LIMIT ${this.sqlLimit(limit)} OFFSET $offset"""
@@ -1743,8 +1742,7 @@ class ChallengeDAL @Inject() (
       val query =
         s"""SELECT ${this.retrieveColumns} FROM challenges c
                       INNER JOIN projects p ON c.parent_id = p.id
-                      WHERE ${this.enabled(enabledOnly, "c")(None)} ${this
-          .enabled(enabledOnly, "p")}
+                      WHERE ${this.enabled(enabledOnly, "c")(None)}
                       AND c.deleted = false and p.deleted = false
                       AND (c.status = ${Challenge.STATUS_READY})
                       AND c.requires_local = false
@@ -2502,7 +2500,6 @@ class ChallengeDAL @Inject() (
     * query string. It will apply ONLY the following parameters:
     * - projectId (pid) = If searching only within a particular project, and the MapRoulette ID for that project
     * - projectSearch (ps) = A text search based on the name of the project, will be ignored if projectId has been set
-    * - projectEnabled (pe) = Whether to only include projects that are enabled, will be ignored if projectId has been set, by default will be true
     * - challengeEnabled (ce) = Whether to only include challenges that are enabled, by default will be true
     * - challengeSearch (cs) = A text search based on the name of the challenge
     * - challengeTags (ct) = A comma separated list of tags to check if the challenge contains any of the
@@ -2563,11 +2560,6 @@ class ChallengeDAL @Inject() (
             s"ST_Intersects(c.bounding, ST_MakeEnvelope(${b.left}, ${b.bottom}, ${b.right}, ${b.top}, 4326))"
           )
         case None =>
-      }
-
-      searchParameters.projectEnabled match {
-        case Some(true) => this.appendInWhereClause(whereClause, this.enabled(true, "p")(None))
-        case _          =>
       }
 
       searchParameters.challengeParams.challengeEnabled match {
@@ -2748,7 +2740,7 @@ class ChallengeDAL @Inject() (
 
       query += " WHERE c.deleted = false AND c.enabled = true AND c.is_archived = false"
       query += " AND c.paused = false"
-      query += " AND p.deleted = false AND p.enabled = true"
+      query += " AND p.deleted = false"
       // A finished challenge has no tasks left to work on, so it is not
       // something to discover here. NULL status predates the column and is
       // treated as unfinished.

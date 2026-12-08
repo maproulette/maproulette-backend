@@ -168,7 +168,7 @@ trait TagDALMixin[T <: BaseObject[Long]] {
         }}
                       INNER JOIN tags_on_${this.tableName} tt ON ${this.tableName}.id = tt.${this.name}_id
                       INNER JOIN tags ON tags.id = tt.tag_id
-                      WHERE challenges.enabled = TRUE AND projects.enabled = TRUE AND tags.name IN ({tags})
+                      WHERE challenges.enabled = TRUE AND tags.name IN ({tags})
                       LIMIT $sqlLimit OFFSET {offset}"""
       SQL(query)
         .on(

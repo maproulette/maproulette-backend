@@ -176,7 +176,6 @@ trait ReviewSearchMixin extends SearchParametersMixin {
         )
       )
       .addFilterGroup(this.filterProjects(searchParameters, includeVirtualProjects))
-      .addFilterGroup(this.filterProjectEnabled(searchParameters))
       .addFilterGroup(this.filterChallenges(searchParameters))
       .addFilterGroup(this.filterChallengeEnabled(searchParameters))
       .addFilterGroup(this.filterOwner(searchParameters))
@@ -293,7 +292,7 @@ trait ReviewSearchMixin extends SearchParametersMixin {
 
     // Setup permissions
     // You see review task when:
-    // 1. Project and Challenge enabled (so visible to everyone)
+    // 1. Challenge enabled (so visible to everyone)
     // 2. You manage the project (your user group matches groups of project)
     // 3. You worked on the task - ie. review/reviewed it
     //    (unless it's a review request as you can't review tasks you requested)
@@ -301,7 +300,6 @@ trait ReviewSearchMixin extends SearchParametersMixin {
     val enabledFilter =
       FilterGroup(
         List(
-          BaseParameter(Project.FIELD_ENABLED, true, Operator.BOOL, table = Some("p")),
           BaseParameter(Challenge.FIELD_ENABLED, true, Operator.BOOL, table = Some("c"))
         ),
         AND()

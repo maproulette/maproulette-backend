@@ -17,7 +17,6 @@ import org.maproulette.framework.model.{
   Grant,
   Grantee,
   GrantTarget,
-  Project,
   User
 }
 import org.maproulette.framework.psql.{OR, Paging, Query}
@@ -61,7 +60,7 @@ class ChallengeService @Inject() (
     * Returns a FilterGroup that creates a subquery to filter challengs
     * to include only ones visible to the user. This means the user is
     * a superuser or owner of the parent Project, or:
-    *  - Both Challenge and parent Project are enabled
+    *  - The Challenge is enabled
     *  - User is granted a role on the parent Project
     *
     * @param - User to check visibility for.
@@ -73,7 +72,6 @@ class ChallengeService @Inject() (
           "",
           Query.simple(
             List(
-              BaseParameter(Project.FIELD_ENABLED, "", Operator.BOOL, table = Some(Project.TABLE)),
               BaseParameter(
                 Challenge.FIELD_ENABLED,
                 "",

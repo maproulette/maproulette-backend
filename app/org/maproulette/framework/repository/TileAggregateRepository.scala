@@ -90,14 +90,14 @@ import play.api.db.Database
   * cacheable and lets zoom 0..11 come entirely from pre-computed cells.
   *
   * All three code paths (this repository's z=12 query, plus `rebuild_leaf_cell`
-  * and `rebuild_all_tile_cells`, last redefined in evolution 123) share one
+  * and `rebuild_all_tile_cells`, last redefined in evolution 140) share one
   * eligibility filter: a task is available work when it has a valid location,
-  * `status IN (0,3,6)`, is not archived, and its challenge/project are enabled
-  * and not deleted or archived, with the challenge not paused. `enabled` is
-  * MapRoulette's "discoverable" flag, so requiring it on both challenge and
-  * project keeps hidden work off the explore map; a paused challenge has work
-  * that cannot be locked or completed, so it is off the map too. Keep all three
-  * paths in sync.
+  * `status IN (0,3,6)`, is not archived, its challenge is enabled and not
+  * archived or paused, and neither the challenge nor its project is deleted.
+  * `enabled` is the challenge's "discoverable" flag, so requiring it keeps
+  * hidden work off the explore map. A project's own flag doesn't hide its
+  * challenges. A paused challenge has work that cannot be locked or completed,
+  * so it is off the map too. Keep all three paths in sync.
   */
 @Singleton
 class TileAggregateRepository @Inject() (override val db: Database) extends RepositoryMixin {
@@ -379,7 +379,7 @@ class TileAggregateRepository @Inject() (override val db: Database) extends Repo
           AND t.archived = false
           AND c.deleted = false AND c.enabled = true AND c.is_archived = false
           AND c.paused = false
-          AND p.deleted = false AND p.enabled = true"""
+          AND p.deleted = false"""
 
   private def boundsParams(
       xMin: Double,

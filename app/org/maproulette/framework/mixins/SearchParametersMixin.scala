@@ -52,7 +52,7 @@ trait SearchParametersMixin {
     )
 
     if (projectSearch) {
-      filterList = this.filterProjects(params) :: this.filterProjectEnabled(params) :: filterList
+      filterList = this.filterProjects(params) :: filterList
     }
 
     Query(Filter(filterList))
@@ -210,24 +210,6 @@ trait SearchParametersMixin {
           case _ => FilterGroup(List())
         }
     }
-  }
-
-  /**
-    * Filters by p.enabled. Will only include if params.projectEnabled value is true
-    */
-  def filterProjectEnabled(params: SearchParameters): FilterGroup = {
-    FilterGroup(
-      List(
-        FilterParameter.conditional(
-          Project.FIELD_ENABLED,
-          params.projectEnabled.getOrElse(false),
-          Operator.BOOL,
-          useValueDirectly = true,
-          includeOnlyIfTrue = params.projectEnabled.getOrElse(false),
-          table = Some("p")
-        )
-      )
-    )
   }
 
   /**

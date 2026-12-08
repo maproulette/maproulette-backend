@@ -73,7 +73,7 @@ case class SearchLeaderboardParameters(
 case class SearchParameters(
     projectIds: Option[List[Long]] = None,
     projectSearch: Option[String] = None,
-    projectEnabled: Option[Boolean] = None,
+    projectEnabled: Option[Boolean] = None, // ignored, projects don't hide their challenges
     challengeParams: SearchChallengeParameters = SearchChallengeParameters(),
     taskParams: SearchTaskParameters = SearchTaskParameters(),
     reviewParams: SearchReviewParameters = SearchReviewParameters(),
@@ -113,8 +113,6 @@ case class SearchParameters(
 
   def hasChallengeTags: Boolean =
     challengeParams.challengeTags.getOrElse(List.empty).exists(ct => ct.nonEmpty)
-
-  def enabledProject: Boolean = projectEnabled.getOrElse(true)
 
   def enabledChallenge: Boolean = challengeParams.challengeEnabled.getOrElse(true)
 }

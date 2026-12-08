@@ -134,7 +134,7 @@ pub async fn by_ids(
             nullif(c.info_link, '') AS info_url,
             c.imagery,
             c.metadata AS "metadata: Json<BTreeMap<String, String>>",
-            coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS "public!",
+            coalesce(c.enabled, false) AS "public!",
             c.paused,
             coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS "archived!",
             u.id AS owner_id,
@@ -382,7 +382,7 @@ pub async fn list(
             JOIN projects p ON p.id = c.parent_id
             LEFT JOIN challenge_roles($1) r ON r.challenge_id = c.id
             CROSS JOIN LATERAL (
-                SELECT coalesce(c.enabled, false) AND coalesce(p.enabled, false) AS public
+                SELECT coalesce(c.enabled, false) AS public
             ) v
             WHERE NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
               AND (v.public OR r.role IS NOT NULL)

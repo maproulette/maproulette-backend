@@ -97,7 +97,7 @@ class AchievementService @Inject() (
     }
 
     this.serviceManager.project.retrieve(challenge.general.parent) match {
-      case Some(project) if project.enabled =>
+      case Some(project) if !project.deleted =>
         this.serviceManager.user.retrieveByOSMId(challenge.general.owner) match {
           case Some(user) =>
             this.addAchievementsToUser(user, List(Achievement.CREATED_CHALLENGE))

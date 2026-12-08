@@ -64,7 +64,6 @@ trait SearchParametersMixin
     val parameters = new ListBuffer[NamedParameter]()
     if (projectSearch) {
       parameters ++= this.paramsProjects(params, whereClause)
-      this.paramsProjectEnabled(params, whereClause)
     }
     parameters ++= this.paramsChallenges(params, whereClause)
     this.paramsChallengeEnabled(params, whereClause)
@@ -85,10 +84,6 @@ trait SearchParametersMixin
     val filter = this.filterProjects(params)
     this.appendInWhereClause(whereClause, filter.sql())
     filter.parameters()
-  }
-
-  def paramsProjectEnabled(params: SearchParameters, whereClause: StringBuilder): Unit = {
-    this.appendInWhereClause(whereClause, this.filterProjectEnabled(params).sql())
   }
 
   def paramsLocation(params: SearchParameters, whereClause: StringBuilder): Unit = {

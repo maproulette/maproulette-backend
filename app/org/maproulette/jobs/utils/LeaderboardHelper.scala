@@ -134,7 +134,7 @@ object LeaderboardHelper extends LeaderboardMixin {
           FROM status_actions sa, challenges c, projects p, users u
           WHERE $timeClause
             sa.osm_user_id = u.osm_id AND sa.challenge_id = c.id AND
-            p.id = sa.project_id AND c.enabled = TRUE and p.enabled = TRUE
+            p.id = sa.project_id AND c.enabled = TRUE
           GROUP BY sa.challenge_id, c.name, u.id"""
   }
 
@@ -172,7 +172,7 @@ object LeaderboardHelper extends LeaderboardMixin {
           FROM status_actions sa, challenges c, projects p, users u, tasks
           WHERE $timeClause
             sa.osm_user_id = u.osm_id AND sa.challenge_id = c.id AND
-            p.id = sa.project_id AND c.enabled = TRUE and p.enabled = TRUE AND
+            p.id = sa.project_id AND c.enabled = TRUE AND
             tasks.id = sa.task_id AND
             ST_Intersects(tasks.location, ST_MakeEnvelope($boundingBox, 4326))
           GROUP BY sa.challenge_id, c.name, u.id"""

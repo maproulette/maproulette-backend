@@ -808,19 +808,6 @@ class SearchParametersMixinSpec() extends PlaySpec with SearchParametersMixin {
     }
   }
 
-  "filterProjectEnabled" should {
-    "match on projectEnabled" in {
-      val params = SearchParameters(projectEnabled = Some(true))
-      this.filterProjectEnabled(params).sql() mustEqual "p.enabled"
-    }
-
-    "be empty if false" in {
-      val params = SearchParameters(projectEnabled = Some(false))
-      this.filterProjectEnabled(params).sql() mustEqual ""
-      this.filterProjectEnabled(new SearchParameters()).sql() mustEqual ""
-    }
-  }
-
   "filterChallengeEnabled" should {
     "match on challengeEnabled" in {
       val params =
@@ -832,8 +819,8 @@ class SearchParametersMixinSpec() extends PlaySpec with SearchParametersMixin {
       val params = SearchParameters(challengeParams =
         SearchChallengeParameters(challengeEnabled = Some(false))
       )
-      this.filterProjectEnabled(params).sql() mustEqual ""
-      this.filterProjectEnabled(new SearchParameters()).sql() mustEqual ""
+      this.filterChallengeEnabled(params).sql() mustEqual ""
+      this.filterChallengeEnabled(new SearchParameters()).sql() mustEqual ""
     }
   }
 

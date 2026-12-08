@@ -333,7 +333,7 @@ GET     /challenges/search                          @org.maproulette.controllers
 #     in: query
 #     schema:
 #       type: boolean
-#     description: Boolean variable true|false that limits the search by enabled projects only if set to true. Default will is true.
+#     description: Ignored. A project being disabled no longer hides its challenges.
 #   - name: ct
 #     in: query
 #     schema:

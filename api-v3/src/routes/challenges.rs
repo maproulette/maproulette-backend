@@ -75,8 +75,7 @@ pub struct ChallengeDto {
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
     /// When the challenge last changed: its settings, its archiving or its tasks' states.
-    /// Changes to its project (including the project's visibility) and to its owner don't
-    /// count.
+    /// Changes to its project and to its owner don't count.
     #[serde(with = "time::serde::rfc3339")]
     modified_at: OffsetDateTime,
     /// When tasks were last uploaded, or null if they never were.

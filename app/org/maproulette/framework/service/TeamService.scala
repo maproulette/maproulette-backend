@@ -1111,8 +1111,8 @@ class TeamService @Inject() (
     *
     * Filtered to what the requesting user may see, on the same terms as
     * [[ChallengeService.challengeVisibilityFilter]]: a challenge is visible
-    * when both it and its parent project are enabled, or when the user is
-    * granted a role on that parent project. That filter joins the projects
+    * when it is enabled and its parent project isn't deleted, or when the user
+    * is granted a role on that parent project. That filter joins the projects
     * table, which the challenge query does not, so the same rule is applied
     * here over the parents the results actually name.
     *
@@ -1144,15 +1144,15 @@ class TeamService @Inject() (
     }
 
     val managedProjectIds = user.managedProjectIds().toSet
-    val enabledParentIds = this.serviceManager.project
+    val liveParentIds = this.serviceManager.project
       .list(challenges.map(_.general.parent).distinct)
-      .filter(project => project.enabled && !project.deleted)
+      .filter(!_.deleted)
       .map(_.id)
       .toSet
 
     challenges.filter { challenge =>
       managedProjectIds.contains(challenge.general.parent) ||
-      (challenge.general.enabled && enabledParentIds.contains(challenge.general.parent))
+      (challenge.general.enabled && liveParentIds.contains(challenge.general.parent))
     }
   }
 

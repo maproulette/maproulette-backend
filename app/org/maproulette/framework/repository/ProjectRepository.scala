@@ -299,11 +299,6 @@ class ProjectRepository @Inject() (override val db: Database, grantService: Gran
               includeOnlyIfTrue = params.enabledChallenge,
               table = Some(Challenge.TABLE)
             ),
-            FilterParameter.conditional(
-              "enabled",
-              params.enabledProject,
-              includeOnlyIfTrue = params.enabledProject
-            ),
             BaseParameter("deleted", false, table = Some(Challenge.TABLE)),
             BaseParameter("deleted", false),
             FilterParameter.conditional(
@@ -368,7 +363,6 @@ class ProjectRepository @Inject() (override val db: Database, grantService: Gran
               includeOnlyIfTrue = enabledOnly,
               table = Some(Challenge.TABLE)
             ),
-            FilterParameter.conditional("enabled", enabledOnly, includeOnlyIfTrue = enabledOnly),
             BaseParameter("deleted", false, table = Some(Challenge.TABLE)),
             BaseParameter("deleted", false),
             FilterParameter.conditional(

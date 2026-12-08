@@ -537,7 +537,7 @@ GET      /team/:id/projects                       @org.maproulette.framework.con
 # tags: [ Team ]
 # operationId: team_get_team_challenges
 # summary: Get the challenges a team owns
-# description: Get the challenges that have been given to the team. A challenge is listed when both it and its parent project are enabled, or when the user is granted a role on that parent project
+# description: Get the challenges that have been given to the team. A challenge is listed when it is enabled and its parent project is not deleted, or when the user is granted a role on that parent project
 # responses:
 #   '200':
 #     description: a list of challenges

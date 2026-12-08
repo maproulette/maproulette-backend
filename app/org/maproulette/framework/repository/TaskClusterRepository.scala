@@ -383,7 +383,6 @@ WITH eligible_challenges AS MATERIALIZED (
     AND c.is_archived = false
     AND c.paused = false
     AND p.deleted = false
-    AND p.enabled = true
     ${if (!global) "AND c.is_global = false" else ""}
     ${difficulty.map(d => s"AND c.difficulty = $d").getOrElse("")}
     ${keywordExistsClause("c", keywordList)}
@@ -465,7 +464,6 @@ ORDER BY kmeans;
         AND c.is_archived = false
         AND c.paused = false
         AND p.deleted = false
-        AND p.enabled = true
         AND tasks.location IS NOT NULL
     """
 
@@ -572,7 +570,6 @@ ORDER BY kmeans;
           AND c.is_archived = false
           AND c.paused = false
           AND p.deleted = false
-          AND p.enabled = true
           AND tasks.location IS NOT NULL
           AND ST_Intersects(tasks.location, ST_MakeEnvelope($left, $bottom, $right, $top, 4326))
           $globalFilter
@@ -661,7 +658,6 @@ ORDER BY kmeans;
         AND c.is_archived = false
         AND c.paused = false
         AND p.deleted = false
-        AND p.enabled = true
         AND tasks.location IS NOT NULL
     """
 

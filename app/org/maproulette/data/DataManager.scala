@@ -187,7 +187,7 @@ class DataManager @Inject() (
             INNER JOIN challenges c ON c.id = tasks.parent_id
             INNER JOIN projects p ON p.id = c.parent_id
             WHERE ${if (onlyEnabled) {
-          "c.enabled = true AND p.enabled = true AND"
+          "c.enabled = true AND"
         } else {
           ""
         }}
@@ -270,7 +270,7 @@ class DataManager @Inject() (
          }}
           |${priorityClauses._1}
           |INNER JOIN projects p ON p.id = c.parent_id
-          |WHERE c.enabled = true and p.enabled = true
+          |WHERE c.enabled = true
           |${priorityClauses._2}
           |${if (!ignoreDates) {
            getDateClause("sa.created", start, end)(Some(AND()))

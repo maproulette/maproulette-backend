@@ -720,7 +720,9 @@ class TaskDAL @Inject() (
     var updatedRows  = 0
     val updatedTasks = scala.collection.mutable.ListBuffer[Task]()
     val mappers =
-      tasks.map(task => task.id -> task.completedBy.flatMap(this.serviceManager.user.retrieve)).toMap
+      tasks
+        .map(task => task.id -> task.completedBy.flatMap(this.serviceManager.user.retrieve))
+        .toMap
 
     this.withMRTransaction { implicit c =>
       for (task <- tasks) {
@@ -1541,9 +1543,6 @@ class TaskDAL @Inject() (
 
           if (params.enabledChallenge) {
             appendInWhereClause(whereClause, "c.enabled = true")
-          }
-          if (params.enabledProject) {
-            appendInWhereClause(whereClause, "p.enabled = true")
           }
 
           parameters ++= addChallengeTagMatchingToQuery(params, whereClause, joinClause)
