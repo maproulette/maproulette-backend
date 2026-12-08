@@ -26,18 +26,15 @@ use crate::model::{
 pub struct ChallengeDto {
     id: ChallengeId,
     name: String,
-    /// What the challenge is about, in Markdown.
-    #[schema(required = true)]
-    description: Option<String>,
+    /// What the challenge is about, in Markdown. Empty on a few challenges from before API v3.
+    description: String,
     /// What mappers should do on each task, in Markdown. `{{property}}` is replaced with the
-    /// task's value for that property.
-    #[schema(required = true)]
-    instruction: Option<String>,
-    #[schema(required = true)]
-    difficulty: Option<Difficulty>,
-    /// A suggested changeset comment for changesets that fix this challenge's tasks.
-    #[schema(required = true)]
-    changeset_comment: Option<String>,
+    /// task's value for that property. Empty on a few challenges from before API v3.
+    instruction: String,
+    difficulty: Difficulty,
+    /// A suggested changeset comment for changesets that fix this challenge's tasks. Empty on a
+    /// few challenges from before API v3.
+    changeset_comment: String,
     /// A suggested `source` tag for those changesets.
     #[schema(required = true)]
     changeset_source: Option<String>,

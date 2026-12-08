@@ -1,4 +1,7 @@
 mod challenge_tasks;
+// no users until POST and PATCH /challenges land
+#[cfg_attr(not(test), expect(dead_code))]
+mod challenge_settings;
 mod challenges;
 mod drain;
 mod events;

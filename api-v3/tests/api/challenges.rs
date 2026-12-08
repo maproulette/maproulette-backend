@@ -99,7 +99,8 @@ async fn translates_v2s_challenge() {
             "id": f.challenge.0,
             "name": "Fix websites",
             "description": "About",
-            "instruction": null,
+            // a blank instruction from before v3
+            "instruction": "",
             "difficulty": "expert",
             "changeset_comment": "#maproulette",
             "changeset_source": null,

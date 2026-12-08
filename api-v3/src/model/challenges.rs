@@ -10,10 +10,10 @@ use super::{ChallengeId, CooperativeType, UserRef};
 pub struct Challenge {
     pub id: ChallengeId,
     pub name: String,
-    pub description: Option<String>,
-    pub instruction: Option<String>,
-    pub difficulty: Option<Difficulty>,
-    pub changeset_comment: Option<String>,
+    pub description: String,
+    pub instruction: String,
+    pub difficulty: Difficulty,
+    pub changeset_comment: String,
     pub changeset_source: Option<String>,
     pub info_url: Option<String>,
     pub imagery: Option<String>,
@@ -41,6 +41,37 @@ impl Challenge {
     }
 }
 
+/// Settings provided when creating a challenge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChallengeSettings {
+    pub name: String,
+    pub description: String,
+    pub instruction: String,
+    pub difficulty: Difficulty,
+    pub changeset_comment: String,
+    pub changeset_source: Option<String>,
+    pub info_url: Option<String>,
+    pub imagery: Option<String>,
+    pub metadata: BTreeMap<String, String>,
+}
+
+/// Settings provided when updating a challenge via PATCH. If a field
+/// is set to `None` (absent in the request JSON), we leave it unchanged;
+/// if it's `Some(None)` (explicitly nulled in the JSON), we clear it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SettingsChange {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub instruction: Option<String>,
+    pub difficulty: Option<Difficulty>,
+    pub changeset_comment: Option<String>,
+    pub changeset_source: Option<Option<String>>,
+    pub info_url: Option<Option<String>>,
+    pub imagery: Option<Option<String>>,
+    /// merged into the stored metadata (a value of `None` deletes the key)
+    pub metadata: BTreeMap<String, Option<String>>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
@@ -50,7 +81,7 @@ pub enum Visibility {
     Unlisted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Difficulty {
     Easy,
