@@ -32,6 +32,11 @@ pub fn upload_tasks(p: &Principal, access: ChallengeAccess) -> Result<(), Error>
     }
 }
 
+/// Is this principal allowed to create a challenge?
+pub fn create_challenge(p: &Principal) -> Result<(), Error> {
+    p.require_scope(Scope::ChallengesWrite)
+}
+
 /// Returns the user whose granted roles apply when this caller lists challenges, or None if the
 /// list should hold only public challenges. Filtering by `role` needs a signed-in caller who
 /// can read challenges.
@@ -165,6 +170,23 @@ mod tests {
                 outcome(upload_tasks(&principal, access)),
                 expected,
                 "{principal:?} with {access:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn create_challenge_needs_the_write_scope() {
+        let cases = [
+            (session(), "allowed"),
+            (token(&[Scope::ChallengesWrite]), "allowed"),
+            (token(&[Scope::ChallengesRead]), "insufficient scope"),
+            (token(&[]), "insufficient scope"),
+        ];
+        for (principal, expected) in cases {
+            assert_eq!(
+                outcome(create_challenge(&principal)),
+                expected,
+                "{principal:?}"
             );
         }
     }

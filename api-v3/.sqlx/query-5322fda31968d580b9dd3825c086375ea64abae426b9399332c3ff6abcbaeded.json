@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO challenges (\n            name, parent_id, owner_id, enabled, description, instruction, difficulty,\n            checkin_comment, checkin_source, info_link, imagery, metadata\n        )\n        SELECT $2, p.id, u.osm_id, false, $3, $4, $5, $6, $7, $8, $9, $10\n        FROM users u\n        JOIN projects p ON lower(p.name) = lower('Home_' || u.osm_id) AND p.owner_id = u.osm_id\n        WHERE u.id = $1 AND NOT coalesce(p.deleted, false)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5322fda31968d580b9dd3825c086375ea64abae426b9399332c3ff6abcbaeded"
+}

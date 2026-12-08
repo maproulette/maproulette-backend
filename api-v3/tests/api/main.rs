@@ -4,6 +4,7 @@ mod utils;
 
 mod auth;
 mod challenge_access;
+mod challenge_writes;
 mod challenges;
 mod cors;
 mod db;

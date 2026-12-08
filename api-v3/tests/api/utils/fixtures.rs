@@ -114,6 +114,25 @@ impl TestApp {
         ProjectId(id)
     }
 
+    /// Creates the user's home project, with the admin grant v2 gives its owner.
+    pub async fn home_project(&self, user: &User) -> ProjectId {
+        let id = sqlx::query_scalar!(
+            "INSERT INTO projects (name, owner_id) VALUES ('Home_' || $1::int, $1) RETURNING id",
+            user.osm_id.0,
+        )
+        .fetch_one(&self.db)
+        .await
+        .unwrap();
+        let project = ProjectId(id);
+        self.grant(
+            Grantee::User(user.id),
+            Role::Admin,
+            Object::Project(project),
+        )
+        .await;
+        project
+    }
+
     /// Inserts a challenge in the project, owned by a new user.
     pub async fn challenge(&self, project: ProjectId) -> ChallengeId {
         let owner = self.user().await;

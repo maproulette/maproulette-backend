@@ -5,8 +5,8 @@ use sqlx::types::Json;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::model::{
-    Challenge, ChallengeId, CooperativeType, Difficulty, OsmUserId, Owner, Role, TaskCounts,
-    TaskId, UploadTarget, UserId, UserRef, Visibility,
+    Challenge, ChallengeId, ChallengeSettings, CooperativeType, Difficulty, OsmUserId, Owner, Role,
+    TaskCounts, TaskId, UploadTarget, UserId, UserRef, Visibility,
 };
 
 struct ChallengeRow {
@@ -177,6 +177,48 @@ pub async fn by_ids(
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(Challenge::from).collect())
+}
+
+/// Creates an unlisted challenge owned by the user, in their home project. Returns None if the
+/// user has no home project (`Home_<osm id>`, which v2 creates when they log in).
+pub async fn create(
+    db: impl PgExecutor<'_>,
+    user: UserId,
+    settings: &ChallengeSettings,
+) -> Result<Option<ChallengeId>, sqlx::Error> {
+    let difficulty = match settings.difficulty {
+        Difficulty::Easy => 1,
+        Difficulty::Normal => 2,
+        Difficulty::Expert => 3,
+    };
+    // the join on lower(name) uses idx_projects_name. Checking the owner too means a project
+    // someone else named Home_<id> can't receive the challenge.
+    let id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO challenges (
+            name, parent_id, owner_id, enabled, description, instruction, difficulty,
+            checkin_comment, checkin_source, info_link, imagery, metadata
+        )
+        SELECT $2, p.id, u.osm_id, false, $3, $4, $5, $6, $7, $8, $9, $10
+        FROM users u
+        JOIN projects p ON lower(p.name) = lower('Home_' || u.osm_id) AND p.owner_id = u.osm_id
+        WHERE u.id = $1 AND NOT coalesce(p.deleted, false)
+        RETURNING id
+        "#,
+        user.0,
+        settings.name,
+        settings.description,
+        settings.instruction,
+        difficulty,
+        settings.changeset_comment,
+        settings.changeset_source,
+        settings.info_url,
+        settings.imagery,
+        Json(&settings.metadata) as _,
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(id.map(ChallengeId))
 }
 
 /// The challenge the task is in, if the task exists or has events. v2 deleted tasks when it

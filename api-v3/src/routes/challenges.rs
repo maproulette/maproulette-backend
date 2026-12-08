@@ -1,15 +1,17 @@
-//! Challenges: `GET /challenges` and `GET /challenges/:id`.
+//! Challenges: `GET` and `POST /challenges`, and `GET /challenges/:id`.
 
 use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 
-use super::extract::{Path, Query};
+use super::challenge_settings::NewChallenge;
+use super::extract::{JsonBody, Path, Query};
 use super::pagination::{Cursor, Limit, Page};
 use super::users::UserDto;
 use crate::AppState;
@@ -21,6 +23,8 @@ use crate::error::{Error, FieldError, Problem};
 use crate::model::{
     Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, Visibility,
 };
+use crate::service;
+use crate::service::challenges::CreateError;
 
 #[derive(Serialize, ToSchema)]
 pub struct ChallengeDto {
@@ -190,6 +194,54 @@ pub async fn get(
         .await?
         .ok_or(Error::NotFound)?;
     Ok((public_cache(), Json(ChallengeDto::from(challenge))))
+}
+
+/// Creates a challenge owned by the caller. It starts unlisted by default, and has no
+/// tasks until the user uploads some (see `POST /api/v3/challenges/:id/tasks`).
+#[utoipa::path(
+    post,
+    path = "/challenges",
+    tag = "challenges",
+    security(("session" = []), ("bearer" = ["challenges:write"])),
+    request_body = NewChallenge,
+    responses(
+        (status = 201, description = "The new challenge", body = ChallengeDto,
+         headers(("Location" = String, description = "The challenge's URL"))),
+        (status = 400, description = "The body isn't JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "A token without `challenges:write`, or an untrusted origin", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body isn't `application/json`", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "The body is invalid", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn create(
+    State(state): State<AppState>,
+    principal: Principal,
+    JsonBody(body): JsonBody<NewChallenge>,
+) -> Result<impl IntoResponse, Error> {
+    authz::create_challenge(&principal)?;
+    let settings = body.parse()?;
+    let mut tx = state.db.begin().await?;
+    let id = service::challenges::create(&mut tx, principal.user_id, &settings).await?;
+    let challenge = db::challenges::get(&mut *tx, id)
+        .await?
+        .expect("the challenge was just created");
+    tx.commit().await?;
+    tracing::info!(challenge_id = %id, "created challenge");
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, format!("/api/v3/challenges/{id}"))],
+        Json(ChallengeDto::from(challenge)),
+    ))
+}
+
+impl From<CreateError> for Error {
+    fn from(e: CreateError) -> Error {
+        match e {
+            CreateError::Database(e) => e.into(),
+            e @ CreateError::NoHomeProject(_) => Error::Unexpected(e.into()),
+        }
+    }
 }
 
 /// The roles `role=` can ask for.

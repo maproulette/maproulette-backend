@@ -3876,13 +3876,6 @@ CREATE INDEX idx_challenges_parent_id ON public.challenges USING btree (parent_i
 
 
 --
--- Name: idx_challenges_parent_id_name; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_challenges_parent_id_name ON public.challenges USING btree (parent_id, lower((name)::text)) WHERE ((deleted = false) OR (deleted IS NULL));
-
-
---
 -- Name: idx_challenges_popularity; Type: INDEX; Schema: public; Owner: -
 --
 

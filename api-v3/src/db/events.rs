@@ -34,6 +34,27 @@ pub async fn tasks_uploaded(
     Ok(())
 }
 
+/// Records a `challenge_created` event, with the challenge's name.
+pub async fn challenge_created(
+    db: impl PgExecutor<'_>,
+    challenge: ChallengeId,
+    user: UserId,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        INSERT INTO events (challenge_id, user_id, type, data)
+        VALUES ($1, $2, 'challenge_created', jsonb_build_object('name', $3::text))
+        "#,
+        challenge.0,
+        user.0,
+        name,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Which events `list` returns. Empty lists and None mean no filter.
 pub struct EventFilter {
     pub challenges: Vec<ChallengeId>,

@@ -1,5 +1,5 @@
 mod challenge_tasks;
-// no users until POST and PATCH /challenges land
+// `ChallengePatch` has no users until PATCH /challenges lands
 #[cfg_attr(not(test), expect(dead_code))]
 mod challenge_settings;
 mod challenges;
@@ -97,7 +97,7 @@ fn probes() -> OpenApiRouter<AppState> {
 /// cookie is ignored, and the request is treated as anonymous.)
 fn authenticated() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(challenges::list))
+        .routes(routes!(challenges::list, challenges::create))
         .routes(routes!(challenges::get))
         .routes(routes!(events::list))
         .routes(routes!(me::me))
