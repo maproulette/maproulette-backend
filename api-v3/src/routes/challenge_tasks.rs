@@ -104,6 +104,10 @@ impl From<UploadError> for Error {
 /// Every feature's work must be the same type. Once a challenge has tasks, every upload
 /// must have the same type of work as they do, or no work if they have none. This member
 /// is provisional: it will be replaced by a new format in the future.
+///
+/// Property names starting with `mr:` are reserved. The ones that task reads add (`mr:task_id`,
+/// `mr:state`, `mr:resolution`, `mr:modified_at`, `mr:mapped_by` and `mr:mapped_at`) are
+/// dropped, so tasks read from MapRoulette can be uploaded again. Any other is rejected.
 #[utoipa::path(
     put,
     path = "/challenges/{id}/tasks",

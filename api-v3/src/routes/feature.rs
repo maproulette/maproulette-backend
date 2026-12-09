@@ -10,6 +10,17 @@ const MAX_KEY_CHARS: usize = 255;
 /// Maximum size of the GeoJSON's `properties` when serialized.
 const MAX_PROPERTIES_BYTES: usize = 64 * 1024;
 
+/// The `mr:` properties that task reads add. An upload accepts and drops them, so that a
+/// downloaded file can be uploaded again. Any other `mr:` property is rejected.
+const READ_ONLY_KEYS: [&str; 6] = [
+    "mr:task_id",
+    "mr:state",
+    "mr:resolution",
+    "mr:modified_at",
+    "mr:mapped_by",
+    "mr:mapped_at",
+];
+
 pub const NDJSON_HINT: &str = "The body must be NDJSON, one GeoJSON Feature per line. Convert a \
                                FeatureCollection with jq -c '.features[]'";
 
@@ -153,6 +164,13 @@ fn task(line: u64, mut feature: Map<String, Value>) -> Result<NewTask, Vec<Field
     };
     if properties.contains_key("maproulette") {
         problems.push(problem("/properties/maproulette", "is reserved"));
+    }
+    properties.retain(|name, _| !READ_ONLY_KEYS.contains(&name.as_str()));
+    for name in properties.keys().filter(|name| name.starts_with("mr:")) {
+        problems.push(problem(
+            format!("/properties{}", token(name)),
+            "isn't a property MapRoulette knows. Names starting with \"mr:\" are reserved",
+        ));
     }
     if let Some(element) = key.as_deref().and_then(osm_element) {
         match properties.get("@id") {
@@ -626,6 +644,29 @@ mod tests {
             json!({"maproulette": {}}),
         );
         rejects(f, "/properties/maproulette");
+    }
+
+    #[test]
+    fn read_only_mr_properties_are_dropped() {
+        let props = json!({
+            "name": "x", "mr:task_id": 12, "mr:state": "open", "mr:resolution": null,
+            "mr:modified_at": "2026-12-08T00:00:00Z", "mr:mapped_by": {"id": 1},
+            "mr:mapped_at": "2026-12-08T00:00:00Z", "mr_note": "kept", "MR:state": "kept",
+        });
+        let task = parse_value(&with(feature(json!("k")), "properties", props)).unwrap();
+        assert_eq!(
+            Value::Object(task.properties),
+            json!({"name": "x", "mr_note": "kept", "MR:state": "kept"})
+        );
+    }
+
+    #[test]
+    fn other_mr_properties_are_rejected() {
+        for name in ["mr:", "mr:status", "mr:task_id ", "mr:a/b"] {
+            let f = with(feature(json!("k")), "properties", json!({name: 1}));
+            let pointer = format!("/properties{}", token(name));
+            rejects_with(f, &pointer, "reserved");
+        }
     }
 
     #[test]

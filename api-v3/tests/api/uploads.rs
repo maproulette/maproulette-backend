@@ -553,6 +553,22 @@ async fn reports_tasks_the_database_finds_invalid_and_writes_nothing() {
 }
 
 #[tokio::test]
+async fn drops_read_only_mr_properties() {
+    let f = Fixture::new().await;
+    f.ok(&[feature("a")]).await;
+    let mut read = feature("a");
+    read["properties"]["mr:task_id"] = json!(1);
+    read["properties"]["mr:state"] = json!("open");
+    assert_eq!(f.ok(&[read]).await, counts(0, 0, 1, 0, 0, 1));
+
+    let mut other = feature("b");
+    other["properties"]["mr:color"] = json!("red");
+    let errors = errors(&f.upload(&[other]).await);
+    assert_eq!(errors[0]["pointer"], "/properties/mr:color");
+    assert_eq!(f.statuses().await, [("a".into(), CREATED)]);
+}
+
+#[tokio::test]
 async fn stores_cooperative_work_as_uploaded() {
     let v1 = json!({"meta": {"version": 1}, "operations": []});
     let tags = tag_fix(json!({"amenity": "cafe"}));
