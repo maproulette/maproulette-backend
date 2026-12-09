@@ -568,6 +568,124 @@ async fn drops_read_only_mr_properties() {
     assert_eq!(f.statuses().await, [("a".into(), CREATED)]);
 }
 
+/// The challenge's `prioritized`, and its tasks' (name, priority), sorted by name.
+async fn priorities(f: &Fixture) -> (bool, Vec<(String, Option<i32>)>) {
+    let prioritized = sqlx::query_scalar!(
+        "SELECT prioritized FROM challenges WHERE id = $1",
+        f.challenge.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    let tasks = sqlx::query!(
+        "SELECT name, priority FROM tasks WHERE parent_id = $1 ORDER BY name",
+        f.challenge.0
+    )
+    .map(|r| (r.name, r.priority))
+    .fetch_all(&f.app.db)
+    .await
+    .unwrap();
+    (prioritized, tasks)
+}
+
+fn with_priority(id: &str, priority: &str) -> Value {
+    let mut f = feature(id);
+    f["properties"]["mr:priority"] = json!(priority);
+    f
+}
+
+#[tokio::test]
+async fn sets_priorities_from_the_upload() {
+    let f = Fixture::new().await;
+    let features = [with_priority("a", "high"), with_priority("b", "low")];
+    f.ok(&features).await;
+    let stored_a = sqlx::query_scalar!(
+        "SELECT geojson FROM tasks WHERE parent_id = $1 AND name = 'a'",
+        f.challenge.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(stored_a, stored(feature("a")));
+    assert_eq!(
+        priorities(&f).await,
+        (true, vec![("a".into(), Some(0)), ("b".into(), Some(2))])
+    );
+    assert_eq!(f.ok(&features).await, counts(0, 0, 2, 0, 0, 2));
+
+    // a changed priority is an update
+    let features = [with_priority("a", "medium"), with_priority("b", "low")];
+    assert_eq!(f.ok(&features).await, counts(0, 1, 1, 0, 0, 2));
+
+    // an upload without priorities removes them, and stores every task as high
+    let res = f.ok(&[feature("a"), feature("b"), feature("c")]).await;
+    assert_eq!(res, counts(1, 2, 0, 0, 0, 3));
+    assert_eq!(
+        priorities(&f).await,
+        (
+            false,
+            vec![
+                ("a".into(), Some(0)),
+                ("b".into(), Some(0)),
+                ("c".into(), Some(0))
+            ]
+        )
+    );
+}
+
+#[tokio::test]
+async fn without_priorities_tasks_are_high() {
+    let f = Fixture::new().await;
+    // v2's default priority no longer applies, and a task it made low is reset
+    f.app
+        .exec(
+            "UPDATE challenges SET default_priority = 2 WHERE id = $1",
+            f.challenge.0.into(),
+        )
+        .await;
+    let id = f.task("a", CREATED, stored(feature("a"))).await;
+    f.app
+        .exec("UPDATE tasks SET priority = 2 WHERE id = $1", id.into())
+        .await;
+    let res = f.ok(&[feature("a"), feature("b")]).await;
+    assert_eq!(res, counts(1, 1, 0, 0, 0, 2));
+    assert_eq!(
+        priorities(&f).await,
+        (false, vec![("a".into(), Some(0)), ("b".into(), Some(0))])
+    );
+    assert_eq!(
+        f.ok(&[feature("a"), feature("b")]).await,
+        counts(0, 0, 2, 0, 0, 2)
+    );
+}
+
+#[tokio::test]
+async fn priorities_are_on_every_feature_or_none() {
+    let f = Fixture::new().await;
+    let res = f
+        .upload(&[
+            with_priority("a", "high"),
+            feature("b"),
+            with_priority("c", "low"),
+            feature("d"),
+        ])
+        .await;
+    let problems = errors(&res);
+    assert_eq!(lines(&problems), [2, 4]);
+    assert_eq!(problems[0]["pointer"], "/properties/mr:priority");
+    assert!(
+        problems[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("doesn't match the first"),
+        "{}",
+        problems[0]
+    );
+    let res = f.upload(&[feature("a"), with_priority("b", "high")]).await;
+    assert_eq!(lines(&errors(&res)), [2]);
+    assert!(f.statuses().await.is_empty());
+}
+
 #[tokio::test]
 async fn stores_cooperative_work_as_uploaded() {
     let v1 = json!({"meta": {"version": 1}, "operations": []});

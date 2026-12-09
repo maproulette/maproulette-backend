@@ -107,7 +107,8 @@ impl From<UploadError> for Error {
 ///
 /// Property names starting with `mr:` are reserved. The ones that task reads add (`mr:task_id`,
 /// `mr:state`, `mr:resolution`, `mr:modified_at`, `mr:mapped_by` and `mr:mapped_at`) are
-/// dropped, so tasks read from MapRoulette can be uploaded again. Any other is rejected.
+/// dropped, so tasks read from MapRoulette can be uploaded again. `mr:priority` (`high`,
+/// `medium` or `low`) sets the task's priority. Any unknown key is rejected.
 #[utoipa::path(
     put,
     path = "/challenges/{id}/tasks",
@@ -162,6 +163,7 @@ pub async fn upload(
         principal.user_id,
         received.spool,
         received.cooperative,
+        received.prioritized,
         MAX_ERRORS,
     )
     .await?;
@@ -194,6 +196,8 @@ struct Received {
     bytes: u64,
     /// The type of the upload's cooperative work, if it has any
     cooperative: Option<CooperativeType>,
+    /// Whether the upload sets the tasks' priorities
+    prioritized: bool,
 }
 
 /// Receives the request body and spools it to a file, within `receive_timeout`. A body that's
@@ -212,6 +216,8 @@ async fn spool(mut lines: Lines, limits: &UploadLimits) -> Result<Received, Erro
     let mut features = 0;
     // The type of the first cooperative work, and its line.
     let mut cooperative: Option<(CooperativeType, u64)> = None;
+    // Whether the first feature sets a priority. Every feature must agree with it.
+    let mut prioritized: Option<bool> = None;
     while let Some((line, text)) = lines.next().await.map_err(read_error)? {
         if text.trim_ascii().is_empty() {
             continue;
@@ -240,6 +246,16 @@ async fn spool(mut lines: Lines, limits: &UploadLimits) -> Result<Received, Erro
                         }
                         Some(_) => {}
                     }
+                }
+                let set = task.priority.is_some();
+                if *prioritized.get_or_insert(set) != set {
+                    errors.push(FieldError::line(
+                        line,
+                        Some(task.key.clone()),
+                        Some("/properties/mr:priority".into()),
+                        "must be set on every feature or on none, and this feature doesn't match \
+                         the first",
+                    ));
                 }
                 if errors.is_empty() {
                     spool.push(task).await.map_err(spool_error)?;
@@ -275,6 +291,7 @@ async fn spool(mut lines: Lines, limits: &UploadLimits) -> Result<Received, Erro
         features,
         bytes: lines.bytes(),
         cooperative: cooperative.map(|(kind, _)| kind),
+        prioritized: prioritized.unwrap_or(false),
     })
 }
 

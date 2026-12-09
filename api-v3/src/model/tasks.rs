@@ -13,6 +13,34 @@ pub struct NewTask {
     pub properties: serde_json::Map<String, Value>,
     /// The Feature's `cooperativeWork`, if it has any.
     pub cooperative_work: Option<CooperativeWork>,
+    /// The Feature's `mr:priority` property, if it has one.
+    pub priority: Option<Priority>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    High,
+    Medium,
+    Low,
+}
+
+impl Priority {
+    pub fn parse(s: &str) -> Option<Priority> {
+        Some(match s {
+            "high" => Priority::High,
+            "medium" => Priority::Medium,
+            "low" => Priority::Low,
+            _ => return None,
+        })
+    }
+
+    pub fn code(self) -> i32 {
+        match self {
+            Priority::High => 0,
+            Priority::Medium => 1,
+            Priority::Low => 2,
+        }
+    }
 }
 
 /// What kind of OSM edit a cooperative challenge's tasks propose.
@@ -42,8 +70,6 @@ pub struct CooperativeWork {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadTarget {
-    /// The priority of new tasks.
-    pub default_priority: i32,
     /// The kind of cooperative work the challenge's tasks carry, if any.
     pub cooperative_type: Option<CooperativeType>,
     /// The challenge has tasks, open or not.

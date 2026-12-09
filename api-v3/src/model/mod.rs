@@ -15,6 +15,6 @@ pub use credentials::{NewPat, Pat};
 pub use events::{Event, EventDetails, EventType, Resolution};
 pub use ids::{ChallengeId, CredentialId, OsmUserId, ProjectId, TaskId, UserId};
 pub use tasks::{
-    CooperativeType, CooperativeWork, InvalidTask, NewTask, UploadCounts, UploadTarget,
+    CooperativeType, CooperativeWork, InvalidTask, NewTask, Priority, UploadCounts, UploadTarget,
 };
 pub use users::UserRef;

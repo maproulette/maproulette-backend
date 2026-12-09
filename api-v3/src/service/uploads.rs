@@ -37,7 +37,8 @@ async fn validate(conn: &mut PgConnection, max_errors: usize) -> Result<(), Uplo
 }
 
 /// Makes the challenge's tasks match the spooled upload, reporting at most `max_errors` invalid
-/// tasks. `cooperative` is the type of the upload's cooperative work, if it has any. The caller
+/// tasks. `cooperative` is the type of the upload's cooperative work, if it has any, and
+/// `prioritized` is whether it sets the tasks' priorities. The caller
 /// should open a transaction before calling this and commit afterwards if it returns Ok(_).
 ///
 /// Tasks are matched by key. A task in the upload is created if it's new and reopened if it's
@@ -49,6 +50,7 @@ pub async fn apply(
     user: UserId,
     spool: Spool,
     cooperative: Option<CooperativeType>,
+    prioritized: bool,
     max_errors: usize,
 ) -> Result<UploadCounts, UploadError> {
     db::uploads::raise_statement_timeout(conn).await?;
@@ -70,9 +72,9 @@ pub async fn apply(
     db::uploads::lock_tasks(conn, challenge).await?;
     let db::uploads::Updated { updated, reopened } = db::uploads::update(conn, challenge).await?;
     let closed = db::uploads::close(conn, challenge).await?;
-    let created = db::uploads::insert(conn, challenge, target.default_priority).await?;
+    let created = db::uploads::insert(conn, challenge).await?;
     // a PATCH can archive the challenge while the upload runs, since it doesn't take the lock
-    let open_tasks = db::challenges::finish_upload(&mut *conn, challenge, cooperative)
+    let open_tasks = db::challenges::finish_upload(&mut *conn, challenge, cooperative, prioritized)
         .await?
         .ok_or(UploadError::Archived)?;
     let counts = UploadCounts {

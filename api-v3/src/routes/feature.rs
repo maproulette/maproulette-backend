@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::error::FieldError;
-use crate::model::{CooperativeType, CooperativeWork, NewTask};
+use crate::model::{CooperativeType, CooperativeWork, NewTask, Priority};
 
 /// Maximum length of the GeoJSON feature's `id` (the task key), if it is a string
 /// (integer keys are also allowed, and are stored in the database stringified).
@@ -165,6 +165,19 @@ fn task(line: u64, mut feature: Map<String, Value>) -> Result<NewTask, Vec<Field
     if properties.contains_key("maproulette") {
         problems.push(problem("/properties/maproulette", "is reserved"));
     }
+    let priority = match properties.remove("mr:priority") {
+        None => None,
+        Some(p) => {
+            let p = p.as_str().and_then(Priority::parse);
+            if p.is_none() {
+                problems.push(problem(
+                    "/properties/mr:priority",
+                    "must be \"high\", \"medium\" or \"low\"",
+                ));
+            }
+            p
+        }
+    };
     properties.retain(|name, _| !READ_ONLY_KEYS.contains(&name.as_str()));
     for name in properties.keys().filter(|name| name.starts_with("mr:")) {
         problems.push(problem(
@@ -226,6 +239,7 @@ fn task(line: u64, mut feature: Map<String, Value>) -> Result<NewTask, Vec<Field
             geometry,
             properties,
             cooperative_work,
+            priority,
         }),
         (key, _) => Err(invalid(&key, problems)),
     }
@@ -498,6 +512,7 @@ mod tests {
                 geometry: point(),
                 properties: json!({"name": "x"}).as_object().unwrap().clone(),
                 cooperative_work: None,
+                priority: None,
             }
         );
     }
@@ -658,6 +673,28 @@ mod tests {
             Value::Object(task.properties),
             json!({"name": "x", "mr_note": "kept", "MR:state": "kept"})
         );
+    }
+
+    #[test]
+    fn priority_is_taken_out_of_the_properties() {
+        for (value, priority) in [
+            ("high", Priority::High),
+            ("medium", Priority::Medium),
+            ("low", Priority::Low),
+        ] {
+            let props = json!({"name": "x", "mr:priority": value});
+            let task = parse_value(&with(feature(json!("k")), "properties", props)).unwrap();
+            assert_eq!(task.priority, Some(priority));
+            assert_eq!(Value::Object(task.properties), json!({"name": "x"}));
+        }
+        for value in [json!(null), json!("High"), json!(0), json!("urgent")] {
+            let f = with(
+                feature(json!("k")),
+                "properties",
+                json!({"mr:priority": value}),
+            );
+            rejects(f, "/properties/mr:priority");
+        }
     }
 
     #[test]

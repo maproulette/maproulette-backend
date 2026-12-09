@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT prioritized FROM challenges WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "prioritized",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "challenges",
+            "name": "prioritized"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "26ed7060f82713fc025a4c5daae5d69a099f7a6156e222b4a749406f0832df01"
+}

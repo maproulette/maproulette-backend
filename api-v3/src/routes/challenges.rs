@@ -64,7 +64,7 @@ pub struct ChallengeDto {
     /// Who the challenge belongs to.
     owner: OwnerDto,
     counts: CountsDto,
-    /// Whether tasks in this challenge have been assigned different priority levels.
+    /// Whether the challenge's tasks have priorities, set by the latest upload's `mr:priority`.
     prioritized: bool,
     /// The bounding box of the challenge's tasks, as `[west, south, east, north]`.
     #[schema(required = true)]

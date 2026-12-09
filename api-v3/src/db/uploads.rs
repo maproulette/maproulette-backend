@@ -48,6 +48,11 @@ impl Spool {
             None => self.row.push_str("\\N"),
         }
         self.row.push('\t');
+        match task.priority {
+            Some(p) => self.row.push_str(&p.code().to_string()),
+            None => self.row.push_str("\\N"),
+        }
+        self.row.push('\t');
         copy_field(&mut self.row, &stored_geojson(task).to_string());
         self.row.push('\n');
         self.file.write_all(self.row.as_bytes()).await
@@ -108,19 +113,22 @@ pub async fn stage(conn: &mut PgConnection, spool: Spool) -> Result<u64, sqlx::E
             line integer NOT NULL,
             key text NOT NULL,
             cooperative_work jsonb,
+            priority integer,
             geojson jsonb NOT NULL
         ) ON COMMIT DROP",
     )
     .execute(&mut *conn)
     .await?;
     let mut copy = conn
-        .copy_in_raw("COPY upload_rows (line, key, cooperative_work, geojson) FROM STDIN")
+        .copy_in_raw("COPY upload_rows (line, key, cooperative_work, priority, geojson) FROM STDIN")
         .await?;
     copy.read_from(file).await?;
     let rows = copy.finish().await?;
     raw_sql(
         "CREATE TEMP TABLE upload_staged ON COMMIT DROP AS
+        -- without priorities, tasks are stored as high (0), v2's default
         SELECT line, key, lower(key) AS lower_key, geojson, cooperative_work,
+               coalesce(priority, 0) AS priority,
                ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(geojson->'features'->0->'geometry'), 4326))
                    AS geom
         FROM upload_rows;
@@ -211,8 +219,8 @@ pub struct Updated {
 }
 
 /// Rewrites the definitions of tasks whose keys are in the upload, where they differ, and
-/// reopens the closed ones. A definition is the GeoJSON plus the cooperative work. v3 stores no
-/// per-task instruction, so a task that has one counts as differing.
+/// reopens the closed ones. A definition is the GeoJSON, the cooperative work and the priority.
+/// v3 stores no per-task instruction, so a task that has one counts as differing.
 pub async fn update(
     conn: &mut PgConnection,
     challenge: ChallengeId,
@@ -223,10 +231,11 @@ pub async fn update(
                 status = CASE WHEN c.reopen THEN 0 ELSE t.status END,
                 name = c.key, instruction = '', geojson = c.geojson,
                 cooperative_work_json = c.cooperative_work,
+                priority = c.priority,
                 geom = c.geom, location = ST_Centroid(c.geom)
             FROM (
                 SELECT t.id, t.status IN (4, 9) AS reopen, s.key, s.geojson, s.cooperative_work,
-                       s.geom
+                       s.priority, s.geom
                 FROM tasks t
                 JOIN upload_staged s ON lower(t.name) = s.lower_key
                 WHERE t.id IN (SELECT id FROM upload_locked) AND t.parent_id = $1
@@ -234,7 +243,8 @@ pub async fn update(
                        OR t.name <> s.key
                        OR t.instruction <> ''
                        OR t.geojson IS DISTINCT FROM s.geojson
-                       OR t.cooperative_work_json IS DISTINCT FROM s.cooperative_work)
+                       OR t.cooperative_work_json IS DISTINCT FROM s.cooperative_work
+                       OR t.priority IS DISTINCT FROM s.priority)
             ) c
             WHERE t.id = c.id
             RETURNING c.reopen
@@ -266,18 +276,15 @@ pub async fn close(conn: &mut PgConnection, challenge: ChallengeId) -> Result<u6
     .rows_affected())
 }
 
-/// Creates open tasks for the keys in the upload that the challenge doesn't have, at `priority`.
-/// Returns how many it created. A key that v2 inserts concurrently is left to v2's row.
-pub async fn insert(
-    conn: &mut PgConnection,
-    challenge: ChallengeId,
-    priority: i32,
-) -> Result<u64, sqlx::Error> {
+/// Creates open tasks for the keys in the upload that the challenge doesn't have. Returns how
+/// many it created. A key that v2 inserts concurrently is left to v2's row.
+pub async fn insert(conn: &mut PgConnection, challenge: ChallengeId) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
         "INSERT INTO tasks
             (name, parent_id, instruction, status, priority, geojson, cooperative_work_json,
              geom, location)
-        SELECT s.key, $1, '', 0, $2, s.geojson, s.cooperative_work, s.geom, ST_Centroid(s.geom)
+        SELECT s.key, $1, '', 0, s.priority, s.geojson, s.cooperative_work, s.geom,
+               ST_Centroid(s.geom)
         FROM upload_staged s
         WHERE NOT EXISTS (
             SELECT 1 FROM tasks t WHERE t.parent_id = $1 AND lower(t.name) = s.lower_key
@@ -287,7 +294,6 @@ pub async fn insert(
     )
     .persistent(false)
     .bind(challenge.0)
-    .bind(priority)
     .execute(conn)
     .await?
     .rows_affected())

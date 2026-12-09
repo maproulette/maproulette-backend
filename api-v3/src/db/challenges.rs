@@ -650,8 +650,7 @@ pub async fn upload_target(
 ) -> Result<Option<UploadTarget>, sqlx::Error> {
     let row = sqlx::query!(
         r#"
-        SELECT coalesce(c.default_priority, 0) AS "default_priority!",
-               coalesce(c.cooperative_type, 0) AS "cooperative_type!",
+        SELECT coalesce(c.cooperative_type, 0) AS "cooperative_type!",
                EXISTS (SELECT FROM tasks t WHERE t.parent_id = c.id) AS "has_tasks!",
                coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS "archived!"
         FROM challenges c
@@ -663,7 +662,6 @@ pub async fn upload_target(
     .fetch_optional(db)
     .await?;
     Ok(row.map(|r| UploadTarget {
-        default_priority: r.default_priority,
         cooperative_type: match r.cooperative_type {
             1 => Some(CooperativeType::TagFix),
             2 => Some(CooperativeType::ChangeFile),
@@ -676,12 +674,14 @@ pub async fn upload_target(
 
 /// Completes a challenge task upload (updating its mtime, bbox, status, etc)
 /// and returns a count of how many tasks are now open in the challenge.
-/// `cooperative` is the type of the upload's cooperative work, if it had any.
+/// `cooperative` is the type of the upload's cooperative work, if it had any, and
+/// `prioritized` is whether it set the tasks' priorities.
 /// Returns None if the challenge's owner has archived it since `upload_target`.
 pub async fn finish_upload(
     db: impl PgExecutor<'_>,
     id: ChallengeId,
     cooperative: Option<CooperativeType>,
+    prioritized: bool,
 ) -> Result<Option<u64>, sqlx::Error> {
     let cooperative_type = match cooperative {
         None => 0,
@@ -700,6 +700,7 @@ pub async fn finish_upload(
             -- the tasks now come from uploads, not from v2 fetching this URL
             remote_geo_json = NULL,
             cooperative_type = $2,
+            prioritized = $3,
             -- this matches v2's logic in ChallengeDAL.updateBoundingBox
             bounding = coalesce(
                 (
@@ -729,6 +730,7 @@ pub async fn finish_upload(
         "#,
         id.0,
         cooperative_type,
+        prioritized,
     )
     .fetch_optional(db)
     .await?;
