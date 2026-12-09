@@ -118,6 +118,7 @@ impl NewToken {
 #[utoipa::path(
     get,
     path = "/me/tokens",
+    operation_id = "list_tokens",
     tag = "tokens",
     security(("session" = [])),
     responses(
@@ -139,6 +140,7 @@ pub async fn list(
 #[utoipa::path(
     post,
     path = "/me/tokens",
+    operation_id = "create_token",
     tag = "tokens",
     security(("session" = [])),
     request_body = NewToken,

@@ -200,6 +200,7 @@ pub async fn get(
 #[utoipa::path(
     post,
     path = "/challenges",
+    operation_id = "create_challenge",
     tag = "challenges",
     security(("session" = []), ("bearer" = ["challenges:write"])),
     request_body = NewChallenge,
@@ -402,6 +403,7 @@ pub struct ListQuery {
 #[utoipa::path(
     get,
     path = "/challenges",
+    operation_id = "list_challenges",
     tag = "challenges",
     security((), ("session" = []), ("bearer" = ["challenges:read"])),
     params(ListQuery),

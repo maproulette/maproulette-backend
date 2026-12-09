@@ -76,3 +76,24 @@ fn openapi_refs_resolve() {
         .collect();
     assert!(missing.is_empty(), "unresolved refs: {missing:?}");
 }
+
+// utoipa defaults operationId to the handler's name, and clients generated from the spec
+// (the frontend's types) break on duplicates
+#[test]
+fn openapi_operation_ids_are_unique() {
+    let doc = serde_json::to_value(maproulette::openapi()).unwrap();
+    let mut ids: Vec<&str> = doc["paths"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|item| item.as_object().unwrap().values())
+        .filter_map(|op| op["operationId"].as_str())
+        .collect();
+    ids.sort();
+    let dupes: Vec<_> = ids
+        .windows(2)
+        .filter(|w| w[0] == w[1])
+        .map(|w| w[0])
+        .collect();
+    assert!(dupes.is_empty(), "duplicate operationIds: {dupes:?}");
+}

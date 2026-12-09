@@ -234,6 +234,7 @@ pub struct EventQuery {
 #[utoipa::path(
     get,
     path = "/events",
+    operation_id = "list_events",
     tag = "events",
     security(("session" = []), ("bearer" = ["challenges:read"])),
     params(EventQuery),
