@@ -94,7 +94,11 @@ fn probes() -> OpenApiRouter<AppState> {
 fn authenticated() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(challenges::list, challenges::create))
-        .routes(routes!(challenges::get, challenges::update))
+        .routes(routes!(
+            challenges::get,
+            challenges::update,
+            challenges::delete
+        ))
         .routes(routes!(events::list))
         .routes(routes!(me::me))
         .routes(routes!(tokens::list, tokens::create))

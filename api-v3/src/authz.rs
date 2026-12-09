@@ -51,6 +51,20 @@ pub fn update_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Er
     }
 }
 
+/// Is this user allowed to delete the challenge?
+pub fn delete_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Error> {
+    let ChallengeAccess::Found { granted, superuser } = access else {
+        return Err(Error::NotFound);
+    };
+    p.require_scope(Scope::ChallengesWrite)?;
+    match effective_role(granted, superuser) {
+        Some(role) if role.satisfies(Role::Admin) => Ok(()),
+        _ => Err(Error::Forbidden(
+            "Deleting a challenge needs admin access to it",
+        )),
+    }
+}
+
 /// Returns the user whose granted roles apply when this caller lists challenges, or None if the
 /// list should hold only public challenges. Filtering by `role` needs a signed-in caller who
 /// can read challenges.
@@ -229,6 +243,37 @@ mod tests {
         for (principal, access, expected) in cases {
             assert_eq!(
                 outcome(update_challenge(&principal, access)),
+                expected,
+                "{principal:?} with {access:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_challenge_needs_admin_and_the_scope() {
+        use ChallengeAccess::NotFound;
+        let write = [Scope::ChallengesWrite];
+        let read = [Scope::ChallengesRead];
+        let cases = [
+            (session(), NotFound, "not found"),
+            (session(), granted(None), "forbidden"),
+            (session(), granted(Some(Role::Read)), "forbidden"),
+            (session(), granted(Some(Role::Write)), "forbidden"),
+            (session(), granted(Some(Role::Admin)), "allowed"),
+            (session(), granted(Some(Role::Owner)), "allowed"),
+            (session(), superuser(), "allowed"),
+            (token(&write), granted(Some(Role::Admin)), "allowed"),
+            (token(&write), granted(Some(Role::Write)), "forbidden"),
+            (
+                token(&read),
+                granted(Some(Role::Owner)),
+                "insufficient scope",
+            ),
+            (token(&[]), NotFound, "not found"),
+        ];
+        for (principal, access, expected) in cases {
+            assert_eq!(
+                outcome(delete_challenge(&principal, access)),
                 expected,
                 "{principal:?} with {access:?}"
             );

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM locked WHERE item_type = 2 AND item_id IN (SELECT id FROM tasks WHERE parent_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2e4f166c5ea44c4002207e39b3a1338a2a540d077bf285b6141585fbc7dcbf03"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT EXISTS (\n            SELECT FROM events\n            WHERE challenge_id = $1 AND type IN ('resolved', 'skipped', 'commented')\n        ) AS \"worked!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "worked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1cb9edb85310d3e5c4e28eb5f50fa37d6b51a3816a852035159f91630e685481"
+}

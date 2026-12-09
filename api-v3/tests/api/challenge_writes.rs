@@ -1,4 +1,4 @@
-//! Tests for `POST /challenges` and `PATCH /challenges/:id`.
+//! Tests for `POST /challenges`, and `PATCH` and `DELETE /challenges/:id`.
 
 use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -69,6 +69,17 @@ impl Fixture {
     }
 
     /// The challenge's events, other than `challenge_created`, as `(type, data)`.
+    async fn delete_with(&self, token: &Token, id: ChallengeId) -> TestResponse {
+        let req = self
+            .app
+            .request(Method::DELETE, &format!("/api/v3/challenges/{id}"));
+        send(req.bearer_auth(token.as_str())).await
+    }
+
+    async fn delete(&self, id: ChallengeId) -> StatusCode {
+        self.delete_with(&self.token, id).await.status
+    }
+
     async fn events(&self, id: ChallengeId) -> Vec<(String, Option<Value>)> {
         sqlx::query!(
             "SELECT type, data FROM events \
@@ -633,4 +644,139 @@ async fn an_archive_by_v2s_stale_job_doesn_t_count() {
         f.patch(id, json!({"name": "Renamed"})).await.status,
         StatusCode::CONFLICT
     );
+}
+
+/// How many rows each table has that refer to the challenge or its tasks.
+async fn references(f: &Fixture, id: ChallengeId) -> [i64; 5] {
+    let r = sqlx::query!(
+        r#"
+        SELECT
+            (SELECT count(*) FROM challenges WHERE id = $1) AS "challenges!",
+            (SELECT count(*) FROM tasks WHERE parent_id = $1) AS "tasks!",
+            (SELECT count(*) FROM events WHERE challenge_id = $1) AS "events!",
+            (SELECT count(*) FROM grants WHERE object_type = 1 AND object_id = $1) AS "grants!",
+            (SELECT count(*) FROM locked
+             WHERE item_type = 2 AND item_id IN (SELECT id FROM tasks WHERE parent_id = $1))
+                AS "locks!"
+        "#,
+        id.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    [r.challenges, r.tasks, r.events, r.grants, r.locks]
+}
+
+#[tokio::test]
+async fn deletes_an_unworked_challenge_and_what_refers_to_it() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let other = f.challenge().await;
+    f.patch_ok(id, json!({"name": "Oops", "visibility": "public"}))
+        .await;
+    let task = f.app.task(id).await;
+    let mapper = f.app.user().await;
+    f.app
+        .grant(Grantee::User(mapper.id), Role::Write, Object::Challenge(id))
+        .await;
+    // a v2 lock, which a mapper can hold without working on the task
+    sqlx::query!(
+        "INSERT INTO locked (item_type, item_id, user_id) VALUES (2, $1, $2)",
+        task.0,
+        mapper.id.0
+    )
+    .execute(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(references(&f, id).await, [1, 1, 3, 1, 1]);
+
+    assert_eq!(f.delete(id).await, StatusCode::NO_CONTENT);
+    assert_eq!(references(&f, id).await, [0; 5]);
+    let path = format!("/api/v3/challenges/{id}");
+    assert_eq!(f.app.get(&path).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(f.delete(id).await, StatusCode::NOT_FOUND);
+    assert_eq!(references(&f, other).await, [1, 0, 1, 0, 0]);
+}
+
+#[tokio::test]
+async fn a_worked_challenge_can_t_be_deleted() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let task = f.app.task(id).await;
+    for (task, kind, resolution, comment) in [
+        (Some(task), "resolved", Some("fixed"), None),
+        (Some(task), "skipped", None, None),
+        (Some(task), "commented", None, Some(1)),
+        (None, "commented", None, Some(1)),
+    ] {
+        let event = sqlx::query_scalar!(
+            "INSERT INTO events (challenge_id, task_id, type, resolution, comment_id) \
+             VALUES ($1, $2, $3, $4, $5) RETURNING id",
+            id.0,
+            task.map(|t| t.0),
+            kind,
+            resolution,
+            comment,
+        )
+        .fetch_one(&f.app.db)
+        .await
+        .unwrap();
+        let res = f.delete(id).await;
+        f.app.exec("DELETE FROM events WHERE id = $1", event).await;
+        assert_eq!(res, StatusCode::CONFLICT, "{kind} on {task:?}");
+    }
+    assert_eq!(references(&f, id).await[..2], [1, 1]);
+}
+
+#[tokio::test]
+async fn an_archived_challenge_can_be_deleted() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    f.patch_ok(id, json!({"archived": true})).await;
+    assert_eq!(f.delete(id).await, StatusCode::NO_CONTENT);
+    assert_eq!(references(&f, id).await, [0; 5]);
+}
+
+#[tokio::test]
+async fn delete_needs_admin_access() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let path = format!("/api/v3/challenges/{id}");
+
+    let res = send(f.app.request(Method::DELETE, &path)).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+
+    let (read_only, _) = f.app.credential(&f.user, "pat", &["challenges:read"]).await;
+    let res = f.delete_with(&read_only, id).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    let other = f.app.user().await;
+    let (token, _) = f.app.credential(&other, "pat", &["challenges:write"]).await;
+    f.app
+        .grant(Grantee::User(other.id), Role::Write, Object::Challenge(id))
+        .await;
+    let res = f.delete_with(&token, id).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+    f.app
+        .grant(Grantee::User(other.id), Role::Admin, Object::Challenge(id))
+        .await;
+    let res = f.delete_with(&token, id).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn delete_of_a_missing_challenge_is_a_404() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    assert_eq!(
+        f.delete(ChallengeId(id.0 + 1000)).await,
+        StatusCode::NOT_FOUND
+    );
+    f.app
+        .exec(
+            "UPDATE challenges SET deleted = true WHERE id = $1",
+            id.0.into(),
+        )
+        .await;
+    assert_eq!(f.delete(id).await, StatusCode::NOT_FOUND);
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use sqlx::PgExecutor;
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgExecutor};
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::model::{
@@ -341,6 +341,53 @@ pub async fn archive(db: impl PgExecutor<'_>, id: ChallengeId) -> Result<(), sql
     )
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Whether anyone has resolved, skipped or commented on the challenge's tasks, or commented on
+/// the challenge. This is the activity that `last_activity_at` comes from.
+pub async fn worked(db: impl PgExecutor<'_>, id: ChallengeId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT EXISTS (
+            SELECT FROM events
+            WHERE challenge_id = $1 AND type IN ('resolved', 'skipped', 'commented')
+        ) AS "worked!"
+        "#,
+        id.0
+    )
+    .fetch_one(db)
+    .await
+}
+
+/// Deletes the challenge. Its tasks, comments, etc are deleted too (automatically via FK cascade).
+/// Its events, grants and locks on its tasks have no FKs, so they're deleted explicitly.
+pub async fn delete(conn: &mut PgConnection, id: ChallengeId) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM events WHERE challenge_id = $1", id.0)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query!(
+        "DELETE FROM grants WHERE object_type = 1 AND object_id = $1",
+        id.0
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM locked \
+         WHERE item_type = 2 AND item_id IN (SELECT id FROM tasks WHERE parent_id = $1)",
+        id.0
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM challenges_hidden_by_project WHERE challenge_id = $1",
+        id.0
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!("DELETE FROM challenges WHERE id = $1", id.0)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 

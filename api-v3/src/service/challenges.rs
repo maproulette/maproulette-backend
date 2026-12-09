@@ -72,3 +72,31 @@ pub async fn update(
     }
     Ok(())
 }
+
+#[derive(Debug, thiserror::Error)]
+pub enum DeleteError {
+    #[error("challenge not found")]
+    NotFound,
+    #[error("the challenge has been worked on")]
+    Worked,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Deletes the challenge, with its tasks and events, if no one has worked on it.
+pub async fn delete(conn: &mut PgConnection, id: ChallengeId) -> Result<(), DeleteError> {
+    // the cascade through the tasks is about as much work as an upload
+    db::uploads::raise_statement_timeout(conn).await?;
+    // so an upload in progress finishes first, rather than failing on the missing challenge
+    db::challenges::lock_upload(&mut *conn, id).await?;
+    // the row lock holds off v2 status changes and comments until the delete commits, since
+    // they update the challenge's metrics or check its foreign key
+    db::challenges::for_update(&mut *conn, id)
+        .await?
+        .ok_or(DeleteError::NotFound)?;
+    if db::challenges::worked(&mut *conn, id).await? {
+        return Err(DeleteError::Worked);
+    }
+    db::challenges::delete(conn, id).await?;
+    Ok(())
+}

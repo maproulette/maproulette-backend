@@ -1,4 +1,4 @@
-//! Challenges: `GET` and `POST /challenges`, and `GET` and `PATCH /challenges/:id`.
+//! Challenges: `GET` and `POST /challenges`, and `GET`, `PATCH` and `DELETE /challenges/:id`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,7 +24,7 @@ use crate::model::{
     Challenge, ChallengeId, CooperativeType, Difficulty, Owner, Role, TaskCounts, Visibility,
 };
 use crate::service;
-use crate::service::challenges::{CreateError, UpdateError};
+use crate::service::challenges::{CreateError, DeleteError, UpdateError};
 
 #[derive(Serialize, ToSchema)]
 pub struct ChallengeDto {
@@ -308,6 +308,50 @@ impl From<UpdateError> for Error {
                 "The challenge is archived, and archived challenges can't be changed".into(),
             ),
             UpdateError::Database(e) => e.into(),
+        }
+    }
+}
+
+/// Deletes a challenge, with its tasks and its activity. This is meant for undoing a mistaken
+/// create, so it's allowed only while no one has worked on the challenge's tasks. After that,
+/// archive the challenge instead.
+#[utoipa::path(
+    delete,
+    path = "/challenges/{id}",
+    tag = "challenges",
+    security(("session" = []), ("bearer" = ["challenges:write"])),
+    params(("id" = ChallengeId, Path, description = "The challenge's id")),
+    responses(
+        (status = 204, description = "The challenge was deleted"),
+        (status = 401, description = "Not authenticated", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "No admin access to the challenge, or an insufficient token scope", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such challenge", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Can't delete the challenge because its tasks have been worked on", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(id): Path<ChallengeId>,
+) -> Result<StatusCode, Error> {
+    let mut tx = state.db.begin().await?;
+    let access = db::authz::challenge_access(&mut *tx, principal.user_id, id).await?;
+    authz::delete_challenge(&principal, access)?;
+    service::challenges::delete(&mut tx, id).await?;
+    tx.commit().await?;
+    tracing::info!(challenge_id = %id, "deleted challenge");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+impl From<DeleteError> for Error {
+    fn from(e: DeleteError) -> Error {
+        match e {
+            DeleteError::NotFound => Error::NotFound,
+            DeleteError::Worked => Error::Conflict(
+                "Tasks in this challenge have been worked on, so it can't be deleted. Archive it instead."
+                    .into(),
+            ),
+            DeleteError::Database(e) => e.into(),
         }
     }
 }

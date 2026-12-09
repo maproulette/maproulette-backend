@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM challenges_hidden_by_project WHERE challenge_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8220a380688e230c09deb286aa9dc3f715700dc713eb27bae14dfecc2c96a25a"
+}

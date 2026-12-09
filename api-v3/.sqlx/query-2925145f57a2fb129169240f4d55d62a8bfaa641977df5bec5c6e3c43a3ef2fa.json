@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO locked (item_type, item_id, user_id) VALUES (2, $1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2925145f57a2fb129169240f4d55d62a8bfaa641977df5bec5c6e3c43a3ef2fa"
+}
