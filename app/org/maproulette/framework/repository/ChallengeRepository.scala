@@ -105,7 +105,7 @@ class ChallengeRepository @Inject() (override val db: Database) extends Reposito
 
       SQL(
         s"""
-           |SELECT c.id, c.created, c.name, c.deleted, c.is_archived
+           |SELECT c.id, c.created, c.name, c.deleted, c.is_archived, c.last_task_refresh
            |FROM challenges as c
            |WHERE${archiveQuery} c.deleted = false
         """.stripMargin
@@ -340,14 +340,16 @@ object ChallengeRepository {
       get[DateTime]("challenges.created") ~
       get[String]("challenges.name") ~
       get[Boolean]("challenges.deleted") ~
-      get[Boolean]("challenges.is_archived") map {
-      case id ~ created ~ name ~ deleted ~ isArchived =>
+      get[Boolean]("challenges.is_archived") ~
+      get[Option[DateTime]]("challenges.last_task_refresh") map {
+      case id ~ created ~ name ~ deleted ~ isArchived ~ lastTaskRefresh =>
         new ArchivableChallenge(
           id,
           created,
           name,
           deleted,
-          isArchived
+          isArchived,
+          lastTaskRefresh
         )
     }
   }

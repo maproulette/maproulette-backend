@@ -751,8 +751,8 @@ class SchedulerActor @Inject() (
     logger.info(s"Scheduled Task '$action': Starting run")
 
     val currentDate = DateTime.now()
-    val staleDate =
-      currentDate.minusMonths(this.config.archiveStaleTimeInMonths).toString("yyyy-MM-dd");
+    val staleCutoff = currentDate.minusMonths(this.config.archiveStaleTimeInMonths)
+    val staleDate   = staleCutoff.toString("yyyy-MM-dd");
 
     logger.info(action + " - Stale Date: " + staleDate);
 
@@ -770,6 +770,7 @@ class SchedulerActor @Inject() (
       .activeChallenges()
       .filter(challenge => challenge.created.toString("yyyy-MM-dd") < staleDate)
       .filterNot(challenge => reportedChallengeIds.contains(challenge.id))
+      .filterNot(challenge => challenge.lastTaskRefresh.exists(_.isAfter(staleCutoff)))
       .foreach(challenge => {
 
         val tasks         = this.serviceManager.challenge.getTasksByParentId(challenge.id);

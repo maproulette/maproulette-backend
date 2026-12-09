@@ -655,7 +655,8 @@ case class ArchivableChallenge(
     val created: DateTime,
     val name: String = "",
     val deleted: Boolean,
-    val isArchived: Boolean
+    val isArchived: Boolean,
+    val lastTaskRefresh: Option[DateTime] = None
 )
 
 case class ArchivableTask(
