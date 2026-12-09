@@ -48,6 +48,8 @@ pub struct UploadTarget {
     pub cooperative_type: Option<CooperativeType>,
     /// The challenge has tasks, open or not.
     pub has_tasks: bool,
+    /// Archived by its owner. An archive by v2's stale job doesn't count.
+    pub archived: bool,
 }
 
 /// Summary of what an upload changed. Every uploaded task is counted exactly

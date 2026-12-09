@@ -60,6 +60,9 @@ impl From<UploadError> for Error {
     fn from(e: UploadError) -> Error {
         match e {
             UploadError::NotFound => Error::NotFound,
+            UploadError::Archived => Error::Conflict(
+                "The challenge is archived, and archived challenges can't be changed".into(),
+            ),
             UploadError::CooperativeType { upload, challenge } => {
                 let describe = |t: Option<CooperativeType>| match t {
                     Some(t) => format!("cooperative work of type \"{}\"", t.name()),
@@ -120,6 +123,7 @@ impl From<UploadError> for Error {
         (status = 403, description = "Not allowed to write to the challenge", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such challenge", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body took too long to arrive", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The challenge is archived", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The upload is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "Unsupported content type or encoding", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "Some features are invalid, as described in `errors`", body = Problem, content_type = "application/problem+json"),

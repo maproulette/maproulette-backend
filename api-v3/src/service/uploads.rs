@@ -9,6 +9,9 @@ pub enum UploadError {
     /// The challenge, or its project, was deleted.
     #[error("challenge not found")]
     NotFound,
+    /// The challenge's owner archived it, which is final.
+    #[error("the challenge is archived")]
+    Archived,
     /// The upload's cooperative work, or lack of it, doesn't match the challenge's. Once a
     /// challenge has tasks, its cooperative type can't change.
     #[error("cooperative work doesn't match the challenge")]
@@ -53,6 +56,9 @@ pub async fn apply(
     let target = db::challenges::upload_target(&mut *conn, challenge)
         .await?
         .ok_or(UploadError::NotFound)?;
+    if target.archived {
+        return Err(UploadError::Archived);
+    }
     if target.has_tasks && target.cooperative_type != cooperative {
         return Err(UploadError::CooperativeType {
             upload: cooperative,
@@ -65,7 +71,10 @@ pub async fn apply(
     let db::uploads::Updated { updated, reopened } = db::uploads::update(conn, challenge).await?;
     let closed = db::uploads::close(conn, challenge).await?;
     let created = db::uploads::insert(conn, challenge, target.default_priority).await?;
-    let open_tasks = db::challenges::finish_upload(&mut *conn, challenge, cooperative).await?;
+    // a PATCH can archive the challenge while the upload runs, since it doesn't take the lock
+    let open_tasks = db::challenges::finish_upload(&mut *conn, challenge, cooperative)
+        .await?
+        .ok_or(UploadError::Archived)?;
     let counts = UploadCounts {
         created,
         updated,

@@ -409,6 +409,44 @@ async fn records_an_event() {
 }
 
 #[tokio::test]
+async fn an_archived_challenge_takes_no_uploads() {
+    let f = Fixture::new().await;
+    f.ok(&[feature("a")]).await;
+    f.app
+        .exec(
+            "UPDATE challenges SET is_archived = true WHERE id = $1",
+            f.challenge.0.into(),
+        )
+        .await;
+    let res = f.upload(&[feature("b")]).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.json());
+    assert_eq!(f.statuses().await, [("a".into(), CREATED)]);
+}
+
+#[tokio::test]
+async fn an_upload_undoes_an_archive_by_v2s_stale_job() {
+    let f = Fixture::new().await;
+    f.app
+        .exec(
+            "UPDATE challenges SET is_archived = true, system_archived_at = now() WHERE id = $1",
+            f.challenge.0.into(),
+        )
+        .await;
+    f.ok(&[feature("a")]).await;
+    let row = sqlx::query!(
+        "SELECT is_archived, system_archived_at FROM challenges WHERE id = $1",
+        f.challenge.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (row.is_archived, row.system_archived_at),
+        (Some(false), None)
+    );
+}
+
+#[tokio::test]
 async fn cant_complete_tasks_count_as_done() {
     let f = Fixture::new().await;
     f.task("a", TOO_HARD, stored(feature("a"))).await;
@@ -788,4 +826,36 @@ async fn waits_for_a_mapper_holding_a_task() {
         f.statuses().await,
         [("a".into(), CREATED), ("b".into(), FIXED)]
     );
+}
+
+#[tokio::test]
+async fn fails_if_the_challenge_is_archived_while_uploading() {
+    let f = Fixture::new().await;
+    f.ok(&[feature("a")]).await;
+    // a mapper holding task a makes the upload wait, after it has checked the challenge
+    let mut mapper = f.connection().await;
+    let mut tx = mapper.begin().await.unwrap();
+    sqlx::query!(
+        "SELECT id FROM tasks WHERE parent_id = $1 AND name = 'a' FOR UPDATE",
+        f.challenge.0
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let req = f.request("application/x-ndjson");
+    let upload = tokio::spawn(send(
+        req.bearer_auth(f.token.as_str())
+            .body(ndjson(&[feature("b")])),
+    ));
+    f.lock_wait().await;
+    f.app
+        .exec(
+            "UPDATE challenges SET is_archived = true WHERE id = $1",
+            f.challenge.0.into(),
+        )
+        .await;
+    tx.commit().await.unwrap();
+    let res = upload.await.unwrap();
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.json());
+    assert_eq!(f.statuses().await, [("a".into(), CREATED)]);
 }

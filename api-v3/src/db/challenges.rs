@@ -652,7 +652,8 @@ pub async fn upload_target(
         r#"
         SELECT coalesce(c.default_priority, 0) AS "default_priority!",
                coalesce(c.cooperative_type, 0) AS "cooperative_type!",
-               EXISTS (SELECT FROM tasks t WHERE t.parent_id = c.id) AS "has_tasks!"
+               EXISTS (SELECT FROM tasks t WHERE t.parent_id = c.id) AS "has_tasks!",
+               coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS "archived!"
         FROM challenges c
         JOIN projects p ON p.id = c.parent_id
         WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)
@@ -669,17 +670,19 @@ pub async fn upload_target(
             _ => None,
         },
         has_tasks: r.has_tasks,
+        archived: r.archived,
     }))
 }
 
 /// Completes a challenge task upload (updating its mtime, bbox, status, etc)
 /// and returns a count of how many tasks are now open in the challenge.
 /// `cooperative` is the type of the upload's cooperative work, if it had any.
+/// Returns None if the challenge's owner has archived it since `upload_target`.
 pub async fn finish_upload(
     db: impl PgExecutor<'_>,
     id: ChallengeId,
     cooperative: Option<CooperativeType>,
-) -> Result<u64, sqlx::Error> {
+) -> Result<Option<u64>, sqlx::Error> {
     let cooperative_type = match cooperative {
         None => 0,
         Some(CooperativeType::TagFix) => 1,
@@ -715,17 +718,21 @@ pub async fn finish_upload(
                 WHEN open.n = 0 AND open.total > 0 AND c.status IS DISTINCT FROM 5 THEN now()
                 ELSE c.completed_at
             END,
-            status_message = NULL
+            status_message = NULL,
+            -- new data means it isn't stale, so undo v2's stale job, which hides it from v2
+            is_archived = false,
+            system_archived_at = NULL
         FROM open
         WHERE c.id = $1
+          AND NOT (coalesce(c.is_archived, false) AND c.system_archived_at IS NULL)
         RETURNING open.n AS "open!"
         "#,
         id.0,
         cooperative_type,
     )
-    .fetch_one(db)
+    .fetch_optional(db)
     .await?;
-    Ok(open as u64)
+    Ok(open.map(|n| n as u64))
 }
 
 #[cfg(test)]

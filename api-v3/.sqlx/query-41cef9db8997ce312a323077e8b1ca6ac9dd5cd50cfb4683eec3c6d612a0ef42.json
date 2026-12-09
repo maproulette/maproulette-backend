@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT coalesce(c.default_priority, 0) AS \"default_priority!\",\n               coalesce(c.cooperative_type, 0) AS \"cooperative_type!\",\n               EXISTS (SELECT FROM tasks t WHERE t.parent_id = c.id) AS \"has_tasks!\",\n               coalesce(c.is_archived, false) AND c.system_archived_at IS NULL AS \"archived!\"\n        FROM challenges c\n        JOIN projects p ON p.id = c.parent_id\n        WHERE c.id = $1 AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "default_priority!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "cooperative_type!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "has_tasks!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "archived!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "41cef9db8997ce312a323077e8b1ca6ac9dd5cd50cfb4683eec3c6d612a0ef42"
+}
