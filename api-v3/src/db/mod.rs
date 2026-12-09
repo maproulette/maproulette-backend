@@ -1,5 +1,6 @@
 pub mod authz;
 pub mod challenges;
+pub mod comments;
 pub mod credentials;
 pub mod events;
 pub mod uploads;

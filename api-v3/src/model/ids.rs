@@ -45,3 +45,7 @@ id!(
     /// A credential: a personal access token, editor token or session (`credentials.id`).
     CredentialId(i64)
 );
+id!(
+    /// A comment (`task_comments.id` or `challenge_comments.id`).
+    CommentId(i32)
+);

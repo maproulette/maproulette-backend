@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT EXISTS (\n            SELECT FROM challenges c\n            JOIN projects p ON p.id = c.parent_id\n            WHERE c.id = coalesce($1, (SELECT parent_id FROM tasks WHERE id = $2))\n              AND NOT coalesce(c.deleted, false) AND NOT coalesce(p.deleted, false)\n        ) AS \"exists!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6e5e4176cb9f5202d7f95fded6e0c4aa0795e364d91c95f52f67412486bb9cb9"
+}

@@ -1,6 +1,7 @@
 mod challenge_settings;
 mod challenge_tasks;
 mod challenges;
+mod comments;
 mod drain;
 mod events;
 mod extract;
@@ -43,7 +44,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
     info(title = "MapRoulette API", version = "3"),
     servers((url = "/api/v3")),
     // utoipa only collects schemas used in bodies, so types used only in paths and queries go here
-    components(schemas(crate::model::ChallengeId, challenges::RoleFilter)),
+    components(schemas(crate::model::ChallengeId, crate::model::TaskId, challenges::RoleFilter)),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;
@@ -99,6 +100,8 @@ fn authenticated() -> OpenApiRouter<AppState> {
             challenges::update,
             challenges::delete
         ))
+        .routes(routes!(comments::challenge))
+        .routes(routes!(comments::task))
         .routes(routes!(events::list))
         .routes(routes!(me::me))
         .routes(routes!(tokens::list, tokens::create))

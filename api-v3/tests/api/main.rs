@@ -6,6 +6,7 @@ mod auth;
 mod challenge_access;
 mod challenge_writes;
 mod challenges;
+mod comments;
 mod cors;
 mod db;
 mod events;

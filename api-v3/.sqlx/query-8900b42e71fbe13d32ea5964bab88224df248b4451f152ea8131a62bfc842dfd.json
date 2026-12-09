@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            c.id AS \"id!\", c.task_id, c.created_at AS \"created_at!\",\n            nullif(c.comment, '*COMMENT DELETED*') AS comment,\n            u.id AS \"user_id?\", u.osm_id AS \"osm_id?\", u.name AS \"user_name?\"\n        FROM (\n            SELECT id, NULL::int AS task_id, created AT TIME ZONE 'UTC' AS created_at, comment,\n                osm_id\n            FROM challenge_comments\n            WHERE challenge_id = $1\n            UNION ALL\n            SELECT id, task_id, created AT TIME ZONE 'UTC', comment, osm_id\n            FROM task_comments\n            WHERE challenge_id = $2 OR task_id = $3\n        ) c\n        LEFT JOIN users u ON u.osm_id = c.osm_id\n        WHERE $4::timestamptz IS NULL\n           OR (c.created_at, c.task_id IS NOT NULL, c.id) > ($4, $5::bool, $6::int)\n        ORDER BY c.created_at, c.task_id IS NOT NULL, c.id\n        LIMIT $7\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "task_id",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "comment",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "user_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "osm_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "osm_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "user_name?",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Timestamptz",
+        "Bool",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8900b42e71fbe13d32ea5964bab88224df248b4451f152ea8131a62bfc842dfd"
+}

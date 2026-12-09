@@ -188,7 +188,9 @@ pub async fn list(
             e.id, e.xid::text::bigint AS "xid!", e.at, e.type, e.challenge_id, e.task_id,
             e.resolution, e.started_at,
             u.id AS "user_id?", u.osm_id AS "osm_id?", u.name AS "user_name?",
-            CASE WHEN e.type = 'commented' THEN coalesce(tc.comment, cc.comment) END AS comment,
+            CASE WHEN e.type = 'commented'
+                THEN nullif(coalesce(tc.comment, cc.comment), '*COMMENT DELETED*')
+            END AS comment,
             (e.data ->> 'created')::bigint AS created,
             (e.data ->> 'updated')::bigint AS updated,
             (e.data ->> 'unchanged')::bigint AS unchanged,
