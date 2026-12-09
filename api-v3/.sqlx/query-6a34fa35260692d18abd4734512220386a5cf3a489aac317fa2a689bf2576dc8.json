@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH c AS (\n            INSERT INTO challenge_comments (osm_id, challenge_id, project_id, comment)\n            SELECT u.osm_id, ch.id, ch.parent_id, $3\n            FROM users u, challenges ch\n            WHERE u.id = $1 AND ch.id = $2\n            RETURNING id, created\n        )\n        SELECT c.id, c.created AT TIME ZONE 'UTC' AS \"created_at!\", u.osm_id, u.name\n        FROM c, users u\n        WHERE u.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "challenge_comments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "osm_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "osm_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Varchar"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "6a34fa35260692d18abd4734512220386a5cf3a489aac317fa2a689bf2576dc8"
+}

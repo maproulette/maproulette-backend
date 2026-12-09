@@ -1,11 +1,12 @@
-//! Tests for `GET /challenges/:id/comments` and `GET /tasks/:id/comments`.
+//! Tests for `GET` and `POST /challenges/:id/comments`, and `GET /tasks/:id/comments`.
 
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
-use maproulette::model::{ChallengeId, ProjectId, Role, TaskId};
+use maproulette::model::{ChallengeId, ProjectId, Role, TaskId, UserId};
 
-use crate::utils::{Grantee, Object, TestApp, User, send};
+use crate::utils::play::now_ms;
+use crate::utils::{Grantee, ORIGIN, Object, TestApp, TestResponse, User, send};
 
 struct Fixture {
     app: TestApp,
@@ -363,4 +364,209 @@ async fn anyone_can_read_and_anonymous_reads_are_cacheable() {
         .await;
         assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{path}");
     }
+}
+
+async fn post(app: &TestApp, user: &User, challenge: ChallengeId, body: Value) -> TestResponse {
+    let path = format!("/api/v3/challenges/{challenge}/comments");
+    let cookie = format!("PLAY_SESSION={}", user.session_cookie(now_ms()));
+    let req = app
+        .request(Method::POST, &path)
+        .header(header::COOKIE, cookie)
+        .header(header::ORIGIN, ORIGIN);
+    send(req.json(&body)).await
+}
+
+async fn post_ok(app: &TestApp, user: &User, challenge: ChallengeId, comment: &str) -> Value {
+    let res = post(app, user, challenge, json!({"comment": comment})).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.json());
+    res.json()
+}
+
+/// The users notified about comments on the challenge.
+async fn notified(app: &TestApp, challenge: ChallengeId) -> Vec<UserId> {
+    sqlx::query_scalar!(
+        "SELECT user_id FROM user_notifications WHERE challenge_id = $1 ORDER BY user_id",
+        challenge.0
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(UserId)
+    .collect()
+}
+
+#[tokio::test]
+async fn posts_challenge_comments() {
+    let f = Fixture::new().await;
+    let created = post_ok(&f.app, &f.mapper, f.challenge, "  Imagery is old\n").await;
+    assert!(created["id"].is_i64());
+    assert!(created["created_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(created["task_id"], Value::Null);
+    assert_eq!(created["user"], f.user());
+    assert_eq!(created["comment"], "Imagery is old");
+
+    let page = get_ok(
+        &f.app,
+        &format!("/api/v3/challenges/{}/comments", f.challenge),
+    )
+    .await;
+    assert_eq!(page["items"], json!([created]));
+
+    let events = sqlx::query!(
+        "SELECT type, task_id, user_id, comment_id FROM events WHERE challenge_id = $1",
+        f.challenge.0
+    )
+    .fetch_all(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].r#type, "commented");
+    assert_eq!(events[0].task_id, None);
+    assert_eq!(events[0].user_id, Some(f.mapper.id.0));
+    assert_eq!(events[0].comment_id.map(i64::from), created["id"].as_i64());
+}
+
+#[tokio::test]
+async fn notifies_the_challenges_admins_except_the_author() {
+    let f = Fixture::new().await;
+    let app = &f.app;
+    let project_admin = app.user().await;
+    let challenge_admin = app.user().await;
+    let team_admin = app.user().await;
+    let invited = app.user().await;
+    let writer = app.user().await;
+    let superuser = app.user().await;
+    let author = app.user().await;
+    let grants = [
+        (&project_admin, Role::Admin, Object::Project(f.project)),
+        (&author, Role::Admin, Object::Project(f.project)),
+        (
+            &challenge_admin,
+            Role::Admin,
+            Object::Challenge(f.challenge),
+        ),
+        (&writer, Role::Write, Object::Project(f.project)),
+    ];
+    for (user, role, object) in grants {
+        app.grant(Grantee::User(user.id), role, object).await;
+    }
+    let team = app.team().await;
+    app.grant(Grantee::Team(team), Role::Read, Object::Project(f.project))
+        .await;
+    for user in [&team_admin, &invited] {
+        app.grant(Grantee::User(user.id), Role::Admin, Object::Team(team))
+            .await;
+    }
+    app.add_member(team, team_admin.id).await;
+    app.invite(team, invited.id).await;
+    app.make_superuser(superuser.id).await;
+
+    let comment = post_ok(app, &author, f.challenge, "Data refreshed").await;
+    let mut expected = vec![project_admin.id, challenge_admin.id, team_admin.id];
+    expected.sort_by_key(|u| u.0);
+    assert_eq!(notified(app, f.challenge).await, expected);
+
+    // in v2's shape, which v2 shows and emails
+    let row = sqlx::query!(
+        "SELECT notification_type, description, from_username, is_read, email_status, task_id, \
+                project_id, target_id, extra \
+         FROM user_notifications WHERE user_id = $1",
+        project_admin.id.0
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(row.notification_type, 14);
+    assert_eq!(row.description, None);
+    assert_eq!(row.from_username.as_deref(), Some(author.name.as_str()));
+    assert_eq!(row.is_read, Some(false));
+    assert_eq!(row.email_status, 2);
+    assert_eq!(row.task_id, None);
+    assert_eq!(row.project_id, None);
+    assert_eq!(row.target_id.map(i64::from), comment["id"].as_i64());
+    assert_eq!(row.extra.as_deref(), Some("Data refreshed"));
+}
+
+#[tokio::test]
+async fn archived_and_paused_challenges_take_comments() {
+    for sql in [
+        "UPDATE challenges SET is_archived = true WHERE id = $1",
+        "UPDATE challenges SET paused = true WHERE id = $1",
+    ] {
+        let f = Fixture::new().await;
+        f.app.exec(sql, f.challenge.0.into()).await;
+        post_ok(&f.app, &f.mapper, f.challenge, "Why?").await;
+    }
+}
+
+#[tokio::test]
+async fn rejects_invalid_comments() {
+    let f = Fixture::new().await;
+    let longest = "x".repeat(10_000);
+    post_ok(&f.app, &f.mapper, f.challenge, &longest).await;
+
+    let too_long = "\u{e9}".repeat(10_001);
+    for (body, pointer) in [
+        (json!({"comment": ""}), Some("/comment")),
+        (json!({"comment": " \n\t "}), Some("/comment")),
+        (json!({"comment": too_long}), Some("/comment")),
+        (json!({}), None),
+        (json!({"comment": "a", "task_id": 1}), None),
+        (json!({"comment": 1}), None),
+    ] {
+        let res = post(&f.app, &f.mapper, f.challenge, body.clone()).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let error = &res.json()["errors"][0];
+        assert_eq!(error["pointer"].as_str(), pointer, "{body}: {error}");
+    }
+    let comments = sqlx::query_scalar!(
+        "SELECT count(*) AS \"n!\" FROM challenge_comments WHERE challenge_id = $1",
+        f.challenge.0
+    )
+    .fetch_one(&f.app.db)
+    .await
+    .unwrap();
+    assert_eq!(comments, 1);
+}
+
+#[tokio::test]
+async fn posting_needs_a_session_and_a_readable_challenge() {
+    let f = Fixture::new().await;
+    let path = format!("/api/v3/challenges/{}/comments", f.challenge);
+    let body = json!({"comment": "a"});
+
+    let res = send(f.app.request(Method::POST, &path).json(&body)).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+
+    let (token, _) = f
+        .app
+        .credential(&f.mapper, "pat", &["challenges:write"])
+        .await;
+    let req = f
+        .app
+        .request(Method::POST, &path)
+        .bearer_auth(token.as_str());
+    let res = send(req.json(&body)).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    // a session needs an allowed origin
+    let cookie = format!("PLAY_SESSION={}", f.mapper.session_cookie(now_ms()));
+    let req = f
+        .app
+        .request(Method::POST, &path)
+        .header(header::COOKIE, cookie);
+    let res = send(req.json(&body)).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    let res = post(&f.app, &f.mapper, ChallengeId(999_999), body.clone()).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    f.app
+        .exec(
+            "UPDATE challenges SET deleted = true WHERE id = $1",
+            f.challenge.0.into(),
+        )
+        .await;
+    let res = post(&f.app, &f.mapper, f.challenge, body).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
 }

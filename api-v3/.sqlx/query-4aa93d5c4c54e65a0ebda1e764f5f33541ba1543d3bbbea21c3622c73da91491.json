@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH target AS (\n            SELECT c.id, c.parent_id, c.owner_team_id, p.owner_team_id AS project_team_id\n            FROM challenges c\n            JOIN projects p ON p.id = c.parent_id\n            WHERE c.id = $1\n        ),\n        grantees AS (\n            SELECT g.grantee_type, g.grantee_id\n            FROM grants g, target t\n            WHERE (g.object_type = 1 AND g.object_id = t.id)\n               OR (g.object_type = 0 AND g.object_id = t.parent_id)\n        ),\n        teams AS (\n            SELECT grantee_id AS id FROM grantees WHERE grantee_type = 6\n            UNION SELECT owner_team_id FROM target\n            UNION SELECT project_team_id FROM target\n        ),\n        candidates AS (\n            SELECT grantee_id AS user_id FROM grantees WHERE grantee_type = 5\n            UNION\n            SELECT m.member_id\n            FROM group_members m\n            JOIN teams ON teams.id = m.group_id\n            WHERE m.member_type = 5 AND m.status <> 1\n        )\n        SELECT c.user_id AS \"user_id!\"\n        FROM candidates c\n        JOIN users u ON u.id = c.user_id\n        WHERE EXISTS (\n            SELECT FROM challenge_roles(c.user_id) r WHERE r.challenge_id = $1 AND r.role <= 1\n        )\n        ORDER BY c.user_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4aa93d5c4c54e65a0ebda1e764f5f33541ba1543d3bbbea21c3622c73da91491"
+}

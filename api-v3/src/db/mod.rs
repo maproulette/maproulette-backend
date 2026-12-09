@@ -3,6 +3,7 @@ pub mod challenges;
 pub mod comments;
 pub mod credentials;
 pub mod events;
+pub mod notifications;
 pub mod uploads;
 pub mod users;
 

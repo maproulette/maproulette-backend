@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT notification_type, description, from_username, is_read, email_status, task_id, project_id, target_id, extra FROM user_notifications WHERE user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "notification_type",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "notification_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "description",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "from_username",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "from_username"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "is_read",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "is_read"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "email_status",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "email_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "task_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "project_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "target_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "target_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "extra",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "user_notifications",
+            "name": "extra"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "e3ca67cfe8a3340a85621ad6d48ba3f89b2efa193e028c2f6f288ee6117b2c14"
+}

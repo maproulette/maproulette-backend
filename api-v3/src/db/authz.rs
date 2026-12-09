@@ -91,3 +91,52 @@ fn role(rank: i32) -> Role {
         _ => unreachable!("invalid grant role {rank}"),
     }
 }
+
+/// The users granted at least admin on the challenge, by the same rules as
+/// `challenge_access`. Superusers aren't included unless they have a grant.
+pub async fn challenge_admins(
+    db: impl PgExecutor<'_>,
+    challenge_id: ChallengeId,
+) -> Result<Vec<UserId>, sqlx::Error> {
+    // ranks: 0 = owner, 1 = admin
+    let ids = sqlx::query_scalar!(
+        r#"
+        WITH target AS (
+            SELECT c.id, c.parent_id, c.owner_team_id, p.owner_team_id AS project_team_id
+            FROM challenges c
+            JOIN projects p ON p.id = c.parent_id
+            WHERE c.id = $1
+        ),
+        grantees AS (
+            SELECT g.grantee_type, g.grantee_id
+            FROM grants g, target t
+            WHERE (g.object_type = 1 AND g.object_id = t.id)
+               OR (g.object_type = 0 AND g.object_id = t.parent_id)
+        ),
+        teams AS (
+            SELECT grantee_id AS id FROM grantees WHERE grantee_type = 6
+            UNION SELECT owner_team_id FROM target
+            UNION SELECT project_team_id FROM target
+        ),
+        candidates AS (
+            SELECT grantee_id AS user_id FROM grantees WHERE grantee_type = 5
+            UNION
+            SELECT m.member_id
+            FROM group_members m
+            JOIN teams ON teams.id = m.group_id
+            WHERE m.member_type = 5 AND m.status <> 1
+        )
+        SELECT c.user_id AS "user_id!"
+        FROM candidates c
+        JOIN users u ON u.id = c.user_id
+        WHERE EXISTS (
+            SELECT FROM challenge_roles(c.user_id) r WHERE r.challenge_id = $1 AND r.role <= 1
+        )
+        ORDER BY c.user_id
+        "#,
+        challenge_id.0,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().map(UserId).collect())
+}

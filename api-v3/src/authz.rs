@@ -104,6 +104,20 @@ pub fn read_challenge_events(p: &Principal, access: ChallengeAccess) -> Result<(
     }
 }
 
+/// Is this principal allowed to comment on the challenge? Any logged in user can, but
+/// only via a browser session for now (there's no token scope yet for mapping actions)
+pub fn comment_on_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Error> {
+    if access == ChallengeAccess::NotFound {
+        return Err(Error::NotFound);
+    }
+    match p.via {
+        Via::Session => Ok(()),
+        Via::Token { .. } => Err(Error::Forbidden(
+            "Comments can only be posted while logged in to MapRoulette, not with a token",
+        )),
+    }
+}
+
 /// Is this principal allowed to list, create or revoke their own personal access tokens?
 /// (Only if they authenticated via a session token; we don't allow PATs to be used to
 /// create other PATs)
@@ -196,6 +210,30 @@ mod tests {
         for (principal, access, expected) in cases {
             assert_eq!(
                 outcome(upload_tasks(&principal, access)),
+                expected,
+                "{principal:?} with {access:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn commenting_needs_a_session_and_no_role() {
+        use ChallengeAccess::NotFound;
+        let cases = [
+            (session(), granted(None), "allowed"),
+            (session(), granted(Some(Role::Owner)), "allowed"),
+            (session(), NotFound, "not found"),
+            (
+                token(&[Scope::ChallengesWrite]),
+                granted(Some(Role::Owner)),
+                "forbidden",
+            ),
+            (token(&[]), granted(None), "forbidden"),
+            (token(&[]), NotFound, "not found"),
+        ];
+        for (principal, access, expected) in cases {
+            assert_eq!(
+                outcome(comment_on_challenge(&principal, access)),
                 expected,
                 "{principal:?} with {access:?}"
             );

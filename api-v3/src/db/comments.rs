@@ -108,3 +108,42 @@ pub async fn list(
         })
         .collect())
 }
+
+/// Adds the user's comment to the challenge, and returns it.
+pub async fn insert_on_challenge(
+    db: impl PgExecutor<'_>,
+    challenge: ChallengeId,
+    user: UserId,
+    comment: &str,
+) -> Result<Comment, sqlx::Error> {
+    let r = sqlx::query!(
+        r#"
+        WITH c AS (
+            INSERT INTO challenge_comments (osm_id, challenge_id, project_id, comment)
+            SELECT u.osm_id, ch.id, ch.parent_id, $3
+            FROM users u, challenges ch
+            WHERE u.id = $1 AND ch.id = $2
+            RETURNING id, created
+        )
+        SELECT c.id, c.created AT TIME ZONE 'UTC' AS "created_at!", u.osm_id, u.name
+        FROM c, users u
+        WHERE u.id = $1
+        "#,
+        user.0,
+        challenge.0,
+        comment,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(Comment {
+        id: CommentId(r.id),
+        task_id: None,
+        created_at: r.created_at,
+        user: Some(UserRef {
+            id: user,
+            osm_id: OsmUserId(r.osm_id),
+            name: r.name,
+        }),
+        comment: Some(comment.to_owned()),
+    })
+}

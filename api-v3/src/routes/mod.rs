@@ -100,8 +100,11 @@ fn authenticated() -> OpenApiRouter<AppState> {
             challenges::update,
             challenges::delete
         ))
-        .routes(routes!(comments::challenge))
-        .routes(routes!(comments::task))
+        .routes(routes!(
+            comments::list_on_challenge,
+            comments::post_on_challenge
+        ))
+        .routes(routes!(comments::list_on_task))
         .routes(routes!(events::list))
         .routes(routes!(me::me))
         .routes(routes!(tokens::list, tokens::create))

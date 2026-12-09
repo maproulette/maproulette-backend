@@ -1,21 +1,26 @@
-//! Comments: `GET /challenges/:id/comments` and `GET /tasks/:id/comments`.
+//! Comments: `GET` and `POST /challenges/:id/comments`, and `GET /tasks/:id/comments`.
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 
-use super::extract::{Path, Query};
+use super::extract::{JsonBody, Path, Query};
 use super::pagination::{Cursor, Limit, Page};
 use super::users::UserDto;
 use crate::AppState;
-use crate::auth::public_cache;
+use crate::auth::{Principal, public_cache};
+use crate::authz;
 use crate::db;
 use crate::db::comments::{CommentsOn, Position};
-use crate::error::{Error, Problem};
+use crate::error::{Error, FieldError, Problem};
 use crate::model::{ChallengeId, Comment, CommentId, TaskId};
+use crate::service;
+
+const MAX_COMMENT_CHARS: usize = 10_000;
 
 /// A comment on a challenge or on one of its tasks.
 #[derive(Serialize, ToSchema)]
@@ -106,7 +111,7 @@ pub struct TaskCommentsQuery {
         (status = 422, description = "An invalid query parameter", body = Problem, content_type = "application/problem+json"),
     ),
 )]
-pub async fn challenge(
+pub async fn list_on_challenge(
     State(state): State<AppState>,
     Path(id): Path<ChallengeId>,
     Query(query): Query<ChallengeCommentsQuery>,
@@ -132,12 +137,71 @@ pub async fn challenge(
         (status = 422, description = "An invalid query parameter", body = Problem, content_type = "application/problem+json"),
     ),
 )]
-pub async fn task(
+pub async fn list_on_task(
     State(state): State<AppState>,
     Path(id): Path<TaskId>,
     Query(query): Query<TaskCommentsQuery>,
 ) -> Result<impl IntoResponse, Error> {
     list(&state, CommentsOn::Task(id), query.cursor, query.limit.0).await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewComment {
+    /// The comment, in Markdown. Leading and trailing whitespace is removed.
+    #[schema(min_length = 1, max_length = 10000)]
+    comment: String,
+}
+
+impl NewComment {
+    fn parse(self) -> Result<String, Error> {
+        let comment = self.comment.trim();
+        let message = if comment.is_empty() {
+            "must not be empty".to_owned()
+        } else if comment.chars().count() > MAX_COMMENT_CHARS {
+            format!("must be at most {MAX_COMMENT_CHARS} characters")
+        } else {
+            return Ok(comment.to_owned());
+        };
+        Err(Error::Validation(vec![FieldError::pointer(
+            "/comment", message,
+        )]))
+    }
+}
+
+/// Comments on a challenge, as the signed-in user. The challenge's owner and admins are
+/// notified. This needs a browser session: tokens can't post comments yet.
+#[utoipa::path(
+    post,
+    path = "/challenges/{id}/comments",
+    tag = "comments",
+    security(("session" = [])),
+    params(("id" = ChallengeId, Path, description = "The challenge's id")),
+    request_body = NewComment,
+    responses(
+        (status = 201, description = "The new comment", body = CommentDto),
+        (status = 400, description = "The body isn't JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "A token rather than a session, or an untrusted origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such challenge", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body isn't `application/json`", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "The body is invalid", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn post_on_challenge(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(id): Path<ChallengeId>,
+    JsonBody(body): JsonBody<NewComment>,
+) -> Result<impl IntoResponse, Error> {
+    let text = body.parse()?;
+    let mut tx = state.db.begin().await?;
+    let access = db::authz::challenge_access(&mut *tx, principal.user_id, id).await?;
+    authz::comment_on_challenge(&principal, access)?;
+    let comment =
+        service::comments::post_on_challenge(&mut tx, id, principal.user_id, &text).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(CommentDto::from(comment))))
 }
 
 async fn list(
