@@ -134,6 +134,7 @@ async fn translates_v2s_challenge() {
             "modified_at": null,
             "tasks_refreshed_at": "2026-11-01T00:00:00Z",
             "last_activity_at": null,
+            "viewer": null,
         })
     );
 }
@@ -359,6 +360,56 @@ async fn lists_public_challenges_and_unlisted_ones_with_a_role() {
         list_ids(&app, Caller::Session(&superuser), "").await,
         public_ids
     );
+}
+
+async fn viewer(app: &TestApp, caller: Caller<'_>, id: ChallengeId) -> Value {
+    let res = list(app, caller, &format!("/{id}")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json());
+    res.json()["viewer"].clone()
+}
+
+#[tokio::test]
+async fn viewer_has_the_callers_effective_role() {
+    let app = TestApp::spawn().await;
+    let project = app.project().await;
+    let mine = challenge(&app, project, true).await;
+    let other = challenge(&app, project, true).await;
+    let user = app.user().await;
+    app.grant(Grantee::User(user.id), Role::Write, Object::Challenge(mine))
+        .await;
+    let superuser = app.user().await;
+    app.make_superuser(superuser.id).await;
+    let (reader, _) = app.credential(&user, "pat", &["challenges:read"]).await;
+
+    let write = json!({"role": "write"});
+    assert_eq!(viewer(&app, Caller::Anonymous, mine).await, Value::Null);
+    assert_eq!(viewer(&app, Caller::Session(&user), mine).await, write);
+    assert_eq!(
+        viewer(&app, Caller::Session(&user), other).await,
+        json!({"role": null})
+    );
+    assert_eq!(
+        viewer(&app, Caller::Token(reader.as_str()), mine).await,
+        write
+    );
+    // superusers can act on every challenge, though `role=` lists only granted roles
+    assert_eq!(
+        viewer(&app, Caller::Session(&superuser), other).await,
+        json!({"role": "admin"})
+    );
+
+    let viewers = |page: Value| -> Vec<Value> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["viewer"].clone())
+            .collect()
+    };
+    let page = list(&app, Caller::Session(&user), "").await.json();
+    assert_eq!(viewers(page), [json!({"role": null}), write]);
+    let page = list(&app, Caller::Anonymous, "").await.json();
+    assert_eq!(viewers(page), [Value::Null, Value::Null]);
 }
 
 #[tokio::test]

@@ -39,10 +39,10 @@ pub async fn challenge_access(
     })
 }
 
-/// The user's access to each of these challenges, in the same order, for reading their events.
-/// Unlike `challenge_access`, a deleted challenge counts as found, because its events outlive
-/// it. Only a challenge that no longer exists at all is `NotFound`.
-pub async fn event_access(
+/// The user's access to each of these challenges, in the same order. Unlike `challenge_access`,
+/// a deleted challenge counts as found, because its events outlive it. Only a challenge that no
+/// longer exists at all is `NotFound`.
+pub async fn challenges_access(
     db: impl PgExecutor<'_>,
     user_id: UserId,
     challenges: &[ChallengeId],

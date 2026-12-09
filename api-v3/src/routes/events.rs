@@ -281,7 +281,7 @@ pub async fn list(
                     .ok_or(Error::NotFound)?,
             );
         }
-        for access in db::authz::event_access(&state.db, principal.user_id, &named).await? {
+        for access in db::authz::challenges_access(&state.db, principal.user_id, &named).await? {
             authz::read_challenge_events(&principal, access)?;
         }
         None

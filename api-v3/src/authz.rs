@@ -65,22 +65,33 @@ pub fn delete_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Er
     }
 }
 
+/// Returns the user whose roles this caller may see, or None if the caller is anonymous or
+/// uses a token without `challenges:read`.
+pub fn viewer(p: Option<&Principal>) -> Option<UserId> {
+    p.filter(|p| p.require_scope(Scope::ChallengesRead).is_ok())
+        .map(|p| p.user_id)
+}
+
+/// The role a user can act with on a challenge, for showing them what they may do. Unlike the
+/// `role=` list filter, this counts superuser status.
+pub fn viewer_role(access: ChallengeAccess) -> Option<Role> {
+    match access {
+        ChallengeAccess::Found { granted, superuser } => effective_role(granted, superuser),
+        ChallengeAccess::NotFound => None,
+    }
+}
+
 /// Returns the user whose granted roles apply when this caller lists challenges, or None if the
 /// list should hold only public challenges. Filtering by `role` needs a signed-in caller who
 /// can read challenges.
 pub fn list_challenges(p: Option<&Principal>, role: Option<Role>) -> Result<Option<UserId>, Error> {
     match (p, role) {
-        (None, None) => Ok(None),
         (None, Some(_)) => Err(Error::Unauthenticated),
-        // a token without the scope sees only public challenges, as if it were anonymous
-        (Some(p), None) => Ok(p
-            .require_scope(Scope::ChallengesRead)
-            .ok()
-            .map(|_| p.user_id)),
         (Some(p), Some(_)) => {
             p.require_scope(Scope::ChallengesRead)?;
             Ok(Some(p.user_id))
         }
+        (p, None) => Ok(viewer(p)),
     }
 }
 
@@ -344,6 +355,24 @@ mod tests {
             list_challenges(Some(&token(&editor)), Some(Role::Read)),
             Err(Error::InsufficientScope(_))
         ));
+    }
+
+    #[test]
+    fn viewers_need_the_read_scope() {
+        let me = Some(UserId(1));
+        assert_eq!(viewer(None), None);
+        assert_eq!(viewer(Some(&session())), me);
+        assert_eq!(viewer(Some(&token(&[Scope::ChallengesRead]))), me);
+        assert_eq!(viewer(Some(&token(&[Scope::ChallengesWrite]))), me);
+        assert_eq!(viewer(Some(&token(&[]))), None);
+    }
+
+    #[test]
+    fn viewer_role_counts_superusers() {
+        assert_eq!(viewer_role(ChallengeAccess::NotFound), None);
+        assert_eq!(viewer_role(granted(None)), None);
+        assert_eq!(viewer_role(granted(Some(Role::Write))), Some(Role::Write));
+        assert_eq!(viewer_role(superuser()), Some(Role::SuperUser));
     }
 
     #[test]

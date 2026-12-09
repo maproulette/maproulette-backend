@@ -44,7 +44,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
     info(title = "MapRoulette API", version = "3"),
     servers((url = "/api/v3")),
     // utoipa only collects schemas used in bodies, so types used only in paths and queries go here
-    components(schemas(crate::model::ChallengeId, crate::model::TaskId, challenges::RoleFilter)),
+    components(schemas(crate::model::ChallengeId, crate::model::TaskId, challenges::RoleDto)),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;

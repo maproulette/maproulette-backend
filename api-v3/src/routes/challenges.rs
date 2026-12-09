@@ -87,6 +87,18 @@ pub struct ChallengeDto {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required = true)]
     last_activity_at: Option<OffsetDateTime>,
+    /// What the caller can do with the challenge. Null for anonymous requests and for tokens
+    /// without `challenges:read`.
+    #[schema(required = true)]
+    viewer: Option<ViewerDto>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ViewerDto {
+    /// The caller's role on the challenge, or null if they have none. Unlike `role=` on
+    /// `GET /challenges`, this counts a superuser's access to every challenge.
+    #[schema(required = true)]
+    role: Option<RoleDto>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -121,8 +133,8 @@ pub enum CooperativeDto {
     ChangeFile,
 }
 
-impl From<Challenge> for ChallengeDto {
-    fn from(c: Challenge) -> ChallengeDto {
+impl ChallengeDto {
+    fn new(c: Challenge, viewer: Option<ViewerDto>) -> ChallengeDto {
         ChallengeDto {
             complete: c.complete(),
             id: c.id,
@@ -152,8 +164,23 @@ impl From<Challenge> for ChallengeDto {
             modified_at: c.modified_at,
             tasks_refreshed_at: c.tasks_refreshed_at,
             last_activity_at: c.last_activity_at,
+            viewer,
         }
     }
+}
+
+async fn viewer(
+    db: impl sqlx::PgExecutor<'_>,
+    principal: Option<&Principal>,
+    id: ChallengeId,
+) -> Result<Option<ViewerDto>, Error> {
+    let Some(user) = authz::viewer(principal) else {
+        return Ok(None);
+    };
+    let access = db::authz::challenge_access(db, user, id).await?;
+    Ok(Some(ViewerDto {
+        role: authz::viewer_role(access).map(RoleDto::from),
+    }))
 }
 
 impl From<TaskCounts> for CountsDto {
@@ -187,12 +214,14 @@ impl From<TaskCounts> for CountsDto {
 )]
 pub async fn get(
     State(state): State<AppState>,
+    principal: Option<Principal>,
     Path(id): Path<ChallengeId>,
 ) -> Result<impl IntoResponse, Error> {
     let challenge = db::challenges::get(&state.db, id)
         .await?
         .ok_or(Error::NotFound)?;
-    Ok((public_cache(), Json(ChallengeDto::from(challenge))))
+    let viewer = viewer(&state.db, principal.as_ref(), id).await?;
+    Ok((public_cache(), Json(ChallengeDto::new(challenge, viewer))))
 }
 
 /// Creates a challenge owned by the caller. It starts unlisted by default, and has no
@@ -226,12 +255,13 @@ pub async fn create(
     let challenge = db::challenges::get(&mut *tx, id)
         .await?
         .expect("the challenge was just created");
+    let viewer = viewer(&mut *tx, Some(&principal), id).await?;
     tx.commit().await?;
     tracing::info!(challenge_id = %id, "created challenge");
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, format!("/api/v3/challenges/{id}"))],
-        Json(ChallengeDto::from(challenge)),
+        Json(ChallengeDto::new(challenge, viewer)),
     ))
 }
 
@@ -290,6 +320,7 @@ pub async fn update(
     let challenge = db::challenges::get(&mut *tx, id)
         .await?
         .ok_or(Error::NotFound)?;
+    let viewer = viewer(&mut *tx, Some(&principal), id).await?;
     tx.commit().await?;
     if new != current {
         tracing::info!(
@@ -299,7 +330,7 @@ pub async fn update(
             "changed challenge"
         );
     }
-    Ok(Json(challenge.into()))
+    Ok(Json(ChallengeDto::new(challenge, viewer)))
 }
 
 impl From<UpdateError> for Error {
@@ -357,21 +388,32 @@ impl From<DeleteError> for Error {
     }
 }
 
-/// The roles `role=` can ask for.
-#[derive(Clone, Copy, Deserialize, ToSchema)]
+/// A role on a challenge. Each includes the ones before it: `read`, `write`, `admin`.
+#[derive(Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum RoleFilter {
+pub enum RoleDto {
     Read,
     Write,
     Admin,
 }
 
-impl From<RoleFilter> for Role {
-    fn from(r: RoleFilter) -> Role {
+impl From<RoleDto> for Role {
+    fn from(r: RoleDto) -> Role {
         match r {
-            RoleFilter::Read => Role::Read,
-            RoleFilter::Write => Role::Write,
-            RoleFilter::Admin => Role::Admin,
+            RoleDto::Read => Role::Read,
+            RoleDto::Write => Role::Write,
+            RoleDto::Admin => Role::Admin,
+        }
+    }
+}
+
+impl From<Role> for RoleDto {
+    fn from(r: Role) -> RoleDto {
+        match r {
+            // the API has no separate owner or superuser role
+            Role::SuperUser | Role::Owner | Role::Admin => RoleDto::Admin,
+            Role::Write => RoleDto::Write,
+            Role::Read => RoleDto::Read,
         }
     }
 }
@@ -381,7 +423,7 @@ impl From<RoleFilter> for Role {
 #[into_params(parameter_in = Query)]
 pub struct ListQuery {
     /// Only return challenges the caller has been granted at least this role on.
-    role: Option<RoleFilter>,
+    role: Option<RoleDto>,
     /// Only return challenges with this visibility.
     visibility: Option<Visibility>,
     /// Only return archived challenges (`true`), or only unarchived ones (`false`).
@@ -448,6 +490,18 @@ pub async fn list(
         (p.exact, p.all_words, p.score, p.id.0)
     });
     let ids: Vec<ChallengeId> = page.items.iter().map(|p| p.id).collect();
+    let mut viewers: HashMap<ChallengeId, ViewerDto> = match authz::viewer(principal.as_ref()) {
+        Some(user) => ids
+            .iter()
+            .copied()
+            .zip(db::authz::challenges_access(&state.db, user, &ids).await?)
+            .map(|(id, access)| {
+                let role = authz::viewer_role(access).map(RoleDto::from);
+                (id, ViewerDto { role })
+            })
+            .collect(),
+        None => HashMap::new(),
+    };
     let mut challenges: HashMap<ChallengeId, Challenge> = db::challenges::by_ids(&state.db, &ids)
         .await?
         .into_iter()
@@ -457,7 +511,7 @@ pub async fn list(
     let mut items = Vec::new();
     for id in ids {
         if let Some(c) = challenges.remove(&id) {
-            items.push(ChallengeDto::from(c));
+            items.push(ChallengeDto::new(c, viewers.remove(&id)));
         }
     }
     Ok((

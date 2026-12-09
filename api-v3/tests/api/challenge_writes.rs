@@ -100,6 +100,12 @@ impl Fixture {
     }
 }
 
+/// The challenge as an anonymous read returns it: the same, but with no `viewer`.
+fn as_anonymous(mut challenge: Value) -> Value {
+    challenge["viewer"] = Value::Null;
+    challenge
+}
+
 fn new_challenge() -> Value {
     json!({
         "name": "Fix websites",
@@ -151,9 +157,10 @@ async fn creates_an_unlisted_challenge_in_the_home_project() {
         body["owner"],
         json!({"type": "user", "id": f.user.id.0, "osm_id": f.user.osm_id.0, "name": f.user.name})
     );
+    assert_eq!(body["viewer"], json!({"role": "admin"}));
 
     let read = f.app.get(&format!("/api/v3/challenges/{id}")).await;
-    assert_eq!(read.json(), body);
+    assert_eq!(read.json(), as_anonymous(body));
 
     // make sure these columns are still written, since v2 still reads them
     let row = sqlx::query!(
@@ -359,7 +366,7 @@ async fn patch_changes_settings_and_records_which() {
     assert_eq!(body["metadata"], json!({"b": "2", "c": "3"}));
     assert_eq!(
         f.app.get(&format!("/api/v3/challenges/{id}")).await.json(),
-        body
+        as_anonymous(body)
     );
     assert_eq!(
         f.events(id).await,
@@ -387,9 +394,9 @@ async fn patch_without_changes_records_nothing() {
     let f = Fixture::new().await;
     let id = f.challenge().await;
     let before = f.app.get(&format!("/api/v3/challenges/{id}")).await.json();
-    assert_eq!(f.patch_ok(id, json!({})).await, before);
+    assert_eq!(as_anonymous(f.patch_ok(id, json!({})).await), before);
     let same = json!({"name": "Fix websites", "difficulty": "normal", "info_url": "", "metadata": {"x": null}});
-    assert_eq!(f.patch_ok(id, same).await, before);
+    assert_eq!(as_anonymous(f.patch_ok(id, same).await), before);
     assert_eq!(f.events(id).await, []);
 }
 
