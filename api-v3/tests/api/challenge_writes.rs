@@ -636,7 +636,11 @@ async fn archiving_needs_admin_access() {
         .grant(Grantee::User(other.id), Role::Write, Object::Challenge(id))
         .await;
     let res = f
-        .patch_with(&token, id, json!({"archived": true, "name": "Done with this"}))
+        .patch_with(
+            &token,
+            id,
+            json!({"archived": true, "name": "Done with this"}),
+        )
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
     // the rest of the request isn't applied either
