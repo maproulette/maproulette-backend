@@ -51,6 +51,21 @@ pub fn update_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Er
     }
 }
 
+/// Is this user allowed to archive the challenge? Archiving can't be undone, so it needs admin,
+/// like deleting.
+pub fn archive_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Error> {
+    let ChallengeAccess::Found { granted, superuser } = access else {
+        return Err(Error::NotFound);
+    };
+    p.require_scope(Scope::ChallengesWrite)?;
+    match effective_role(granted, superuser) {
+        Some(role) if role.satisfies(Role::Admin) => Ok(()),
+        _ => Err(Error::Forbidden(
+            "Archiving a challenge needs admin access to it",
+        )),
+    }
+}
+
 /// Is this user allowed to delete the challenge?
 pub fn delete_challenge(p: &Principal, access: ChallengeAccess) -> Result<(), Error> {
     let ChallengeAccess::Found { granted, superuser } = access else {
@@ -292,6 +307,37 @@ mod tests {
         for (principal, access, expected) in cases {
             assert_eq!(
                 outcome(update_challenge(&principal, access)),
+                expected,
+                "{principal:?} with {access:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn archive_challenge_needs_admin_and_the_scope() {
+        use ChallengeAccess::NotFound;
+        let write = [Scope::ChallengesWrite];
+        let read = [Scope::ChallengesRead];
+        let cases = [
+            (session(), NotFound, "not found"),
+            (session(), granted(None), "forbidden"),
+            (session(), granted(Some(Role::Read)), "forbidden"),
+            (session(), granted(Some(Role::Write)), "forbidden"),
+            (session(), granted(Some(Role::Admin)), "allowed"),
+            (session(), granted(Some(Role::Owner)), "allowed"),
+            (session(), superuser(), "allowed"),
+            (token(&write), granted(Some(Role::Admin)), "allowed"),
+            (token(&write), granted(Some(Role::Write)), "forbidden"),
+            (
+                token(&read),
+                granted(Some(Role::Owner)),
+                "insufficient scope",
+            ),
+            (token(&[]), NotFound, "not found"),
+        ];
+        for (principal, access, expected) in cases {
+            assert_eq!(
+                outcome(archive_challenge(&principal, access)),
                 expected,
                 "{principal:?} with {access:?}"
             );

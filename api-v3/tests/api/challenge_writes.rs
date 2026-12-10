@@ -627,6 +627,34 @@ async fn archiving_is_final() {
 }
 
 #[tokio::test]
+async fn archiving_needs_admin_access() {
+    let f = Fixture::new().await;
+    let id = f.challenge().await;
+    let other = f.app.user().await;
+    let (token, _) = f.app.credential(&other, "pat", &["challenges:write"]).await;
+    f.app
+        .grant(Grantee::User(other.id), Role::Write, Object::Challenge(id))
+        .await;
+    let res = f
+        .patch_with(&token, id, json!({"archived": true, "name": "Done with this"}))
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+    // the rest of the request isn't applied either
+    assert_eq!(f.patch_ok(id, json!({})).await["name"], "Fix websites");
+    // writers can still send the current value
+    let res = f
+        .patch_with(&token, id, json!({"archived": false, "paused": true}))
+        .await;
+    assert_eq!(res.status, StatusCode::OK);
+
+    f.app
+        .grant(Grantee::User(other.id), Role::Admin, Object::Challenge(id))
+        .await;
+    let res = f.patch_with(&token, id, json!({"archived": true})).await;
+    assert_eq!(res.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn an_archive_by_v2s_stale_job_doesn_t_count() {
     let f = Fixture::new().await;
     let id = f.challenge().await;

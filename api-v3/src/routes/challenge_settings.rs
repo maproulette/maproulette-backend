@@ -131,9 +131,9 @@ pub struct ChallengePatch {
     #[serde(default)]
     #[schema(value_type = bool, required = false)]
     paused: Patch<bool>,
-    /// Setting `archived: true` archives the challenge, making it read-only. This cannot be undone.
-    /// Any later attempt to edit the challenge will return 409. Other fields in the request that
-    /// archives the challenge are still applied.
+    /// Setting `archived: true` archives the challenge, making it read-only. This cannot be undone,
+    /// and requires admin permissions on the challenge. Any later attempt to edit the challenge will
+    /// return 409. Other fields in the request that archives the challenge are still applied.
     #[serde(default)]
     #[schema(value_type = bool, required = false)]
     archived: Patch<bool>,

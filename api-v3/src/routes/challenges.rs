@@ -275,8 +275,8 @@ impl From<CreateError> for Error {
 }
 
 /// Changes a challenge's settings and lifecycle. Fields left out of the body are left unchanged.
-/// An archived challenge can't be changed, but a request that sets every field to its current
-/// value succeeds.
+/// Archiving the challenge requires admin access (it's irreversible), after which the challenge
+/// and its tasks are read-only.
 #[utoipa::path(
     patch,
     path = "/challenges/{id}",
@@ -288,7 +288,7 @@ impl From<CreateError> for Error {
         (status = 200, description = "The updated challenge", body = ChallengeDto),
         (status = 400, description = "The body isn't JSON", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "No write access to the challenge, a token without `challenges:write`, or an untrusted origin", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Insufficient permissions to make the requested changes", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such challenge", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The challenge is archived", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body isn't `application/json`", body = Problem, content_type = "application/problem+json"),
@@ -309,6 +309,9 @@ pub async fn update(
         .await?
         .ok_or(Error::NotFound)?;
     let new = current.apply(change);
+    if new.lifecycle.archived && !current.lifecycle.archived {
+        authz::archive_challenge(&principal, access)?;
+    }
     // existing challenges can be over the limits, so they apply only to changes
     if new.settings.metadata != current.settings.metadata {
         let errors = metadata_limits(&new.settings.metadata);
