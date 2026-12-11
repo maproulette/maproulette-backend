@@ -225,7 +225,7 @@ pub async fn get(
 }
 
 /// Creates a challenge owned by the caller. It starts unlisted by default, and has no
-/// tasks until the user uploads some (see `POST /api/v3/challenges/:id/tasks`).
+/// tasks until the user uploads some (see `PUT /api/v3/challenges/:id/tasks`).
 #[utoipa::path(
     post,
     path = "/challenges",
