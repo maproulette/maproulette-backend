@@ -1,8 +1,14 @@
+use std::convert::Infallible;
+
+use axum::Json;
+use axum::extract::{FromRequestParts, OriginalUri};
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, Uri, header};
+use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
-use utoipa::ToSchema;
 
 /// The sort key of the last item on the previous page of a list. It's sent to
 /// clients as base64url-encoded JSON, which they treat as an opaque string. It
@@ -51,22 +57,47 @@ impl<'de, const DEFAULT: u32, const MAX: u32> Deserialize<'de> for Limit<DEFAULT
     }
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    /// Pass this as `cursor` to get the next page. If it's null, this is the last page.
-    #[schema(required = true)]
-    pub next_cursor: Option<String>,
+/// The URL a list was requested at. The next page link is built from this.
+pub struct ListUrl(Uri);
+
+impl<S: Send + Sync> FromRequestParts<S> for ListUrl {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<ListUrl, Infallible> {
+        let OriginalUri(uri) = OriginalUri::from_request_parts(parts, state).await?;
+        Ok(ListUrl(uri))
+    }
 }
 
-/// A page of a feed. Unlike a `Page`, a feed has no last page: `next_cursor` is
-/// where the next poll starts, even when there's nothing more yet.
-#[derive(Serialize, ToSchema)]
-pub struct FeedPage<T> {
+impl ListUrl {
+    /// A `Link` header pointing at the page that starts after `cursor`, constructed by taking this
+    /// request's path and query and replacing only the `cursor` parameter. Clients should treat the
+    /// link as opaque, since details about how it's assembled may change in the future.
+    pub fn next<K: Serialize>(&self, cursor: &Cursor<K>) -> HeaderValue {
+        let cursor = format!("cursor={}", cursor.encode());
+        let mut query: Vec<&str> = self
+            .0
+            .query()
+            .unwrap_or_default()
+            .split('&')
+            .filter(|p| !p.is_empty() && p.split('=').next() != Some("cursor"))
+            .collect();
+        query.push(&cursor);
+
+        HeaderValue::try_from(format!(
+            "<{}?{}>; rel=\"next\"",
+            self.0.path(),
+            query.join("&")
+        ))
+        .expect("a URI is a valid header value")
+    }
+}
+
+/// A page of a list. It's sent as a JSON array of the items, with a
+/// `Link: <...>; rel="next"` header if there's another page.
+pub struct Page<T> {
     pub items: Vec<T>,
-    /// Pass this as `cursor` to get what comes after this page. Fewer than `limit` items
-    /// means there's nothing more for now.
-    pub next_cursor: String,
+    pub next: Option<HeaderValue>,
 }
 
 impl<T> Page<T> {
@@ -74,14 +105,33 @@ impl<T> Page<T> {
     /// The extra row isn't returned, it's just used to determine if there
     /// is another page after this one. `key` returns an item's sort key,
     /// which is needed to build the next cursor.
-    pub fn new<K: Serialize>(mut items: Vec<T>, limit: u32, key: impl Fn(&T) -> K) -> Page<T> {
+    pub fn new<K: Serialize>(
+        mut items: Vec<T>,
+        limit: u32,
+        url: &ListUrl,
+        key: impl Fn(&T) -> K,
+    ) -> Page<T> {
         let more = items.len() > limit as usize;
         items.truncate(limit as usize);
-        let next_cursor = match items.last() {
-            Some(last) if more => Some(Cursor(key(last)).encode()),
+        let next = match items.last() {
+            Some(last) if more => Some(url.next(&Cursor(key(last)))),
             _ => None,
         };
-        Page { items, next_cursor }
+        Page { items, next }
+    }
+
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U> {
+        Page {
+            items: self.items.into_iter().map(f).collect(),
+            next: self.next,
+        }
+    }
+}
+
+impl<T: Serialize> IntoResponse for Page<T> {
+    fn into_response(self) -> Response {
+        let link = self.next.map(|link| [(header::LINK, link)]);
+        (link, Json(self.items)).into_response()
     }
 }
 
@@ -116,14 +166,30 @@ mod tests {
         assert_eq!(Limit::<20, 100>::default().0, 20);
     }
 
-    #[test]
-    fn pages_have_a_cursor_only_when_theres_more() {
-        let page = Page::new(vec![1, 2, 3], 2, |n| *n);
-        assert_eq!(page.items, [1, 2]);
-        assert_eq!(page.next_cursor, Some(Cursor(2).encode()));
+    fn url(s: &str) -> ListUrl {
+        ListUrl(s.parse().unwrap())
+    }
 
-        let page = Page::new(vec![1, 2], 2, |n| *n);
+    #[test]
+    fn pages_link_to_the_next_only_when_theres_more() {
+        let page = Page::new(vec![1, 2, 3], 2, &url("/a?limit=2"), |n| *n);
         assert_eq!(page.items, [1, 2]);
-        assert_eq!(page.next_cursor, None);
+        let link = format!("</a?limit=2&cursor={}>; rel=\"next\"", Cursor(2).encode());
+        assert_eq!(page.next.unwrap(), link);
+
+        let page = Page::new(vec![1, 2], 2, &url("/a?limit=2"), |n| *n);
+        assert_eq!(page.items, [1, 2]);
+        assert_eq!(page.next, None);
+    }
+
+    #[test]
+    fn next_links_replace_the_cursor_and_keep_everything_else() {
+        let next = |s: &str| url(s).next(&Cursor(7)).to_str().unwrap().to_owned();
+        let c = Cursor(7).encode();
+        assert_eq!(next("/a"), format!("</a?cursor={c}>; rel=\"next\""));
+        assert_eq!(
+            next("/a?q=caf%C3%A9+bar&cursor=now&x=1,2&&cursorish=y"),
+            format!("</a?q=caf%C3%A9+bar&x=1,2&cursorish=y&cursor={c}>; rel=\"next\"")
+        );
     }
 }

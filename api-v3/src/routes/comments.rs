@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 
 use super::extract::{JsonBody, Path, Query};
-use super::pagination::{Cursor, Limit, Page};
+use super::pagination::{Cursor, Limit, ListUrl, Page};
 use super::users::UserDto;
 use crate::AppState;
 use crate::auth::{Principal, public_cache};
@@ -105,7 +105,7 @@ pub struct TaskCommentsQuery {
     security((), ("session" = []), ("bearer" = [])),
     params(("id" = ChallengeId, Path, description = "The challenge's id"), ChallengeCommentsQuery),
     responses(
-        (status = 200, description = "A page of comments", body = Page<CommentDto>),
+        (status = 200, description = "A page of comments", body = [CommentDto], headers(("link" = String, description = "`<url>; rel=\"next\"`: the next page. Absent on the last page."))),
         (status = 401, description = "An invalid token", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such challenge", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "An invalid query parameter", body = Problem, content_type = "application/problem+json"),
@@ -115,12 +115,13 @@ pub async fn list_on_challenge(
     State(state): State<AppState>,
     Path(id): Path<ChallengeId>,
     Query(query): Query<ChallengeCommentsQuery>,
+    url: ListUrl,
 ) -> Result<impl IntoResponse, Error> {
     let on = CommentsOn::Challenge {
         id,
         tasks: query.tasks,
     };
-    list(&state, on, query.cursor, query.limit.0).await
+    list(&state, on, query.cursor, query.limit.0, &url).await
 }
 
 /// Lists the comments on a task, oldest first. Anyone can read them.
@@ -131,7 +132,7 @@ pub async fn list_on_challenge(
     security((), ("session" = []), ("bearer" = [])),
     params(("id" = TaskId, Path, description = "The task's id"), TaskCommentsQuery),
     responses(
-        (status = 200, description = "A page of comments", body = Page<CommentDto>),
+        (status = 200, description = "A page of comments", body = [CommentDto], headers(("link" = String, description = "`<url>; rel=\"next\"`: the next page. Absent on the last page."))),
         (status = 401, description = "An invalid token", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such task", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "An invalid query parameter", body = Problem, content_type = "application/problem+json"),
@@ -141,8 +142,16 @@ pub async fn list_on_task(
     State(state): State<AppState>,
     Path(id): Path<TaskId>,
     Query(query): Query<TaskCommentsQuery>,
+    url: ListUrl,
 ) -> Result<impl IntoResponse, Error> {
-    list(&state, CommentsOn::Task(id), query.cursor, query.limit.0).await
+    list(
+        &state,
+        CommentsOn::Task(id),
+        query.cursor,
+        query.limit.0,
+        &url,
+    )
+    .await
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -209,20 +218,15 @@ async fn list(
     on: CommentsOn,
     cursor: Option<Cursor<Key>>,
     limit: u32,
+    url: &ListUrl,
 ) -> Result<impl IntoResponse + use<>, Error> {
     if !db::comments::readable(&state.db, on).await? {
         return Err(Error::NotFound);
     }
     let after = cursor.map(|Cursor(key)| key.into());
     let comments = db::comments::list(&state.db, on, after, limit + 1).await?;
-    let page = Page::new(comments, limit, |c| {
+    let page = Page::new(comments, limit, url, |c| {
         Key(c.created_at, c.task_id.is_some(), c.id.0)
     });
-    Ok((
-        public_cache(),
-        Json(Page {
-            items: page.items.into_iter().map(CommentDto::from).collect(),
-            next_cursor: page.next_cursor,
-        }),
-    ))
+    Ok((public_cache(), page.map(CommentDto::from)))
 }

@@ -55,10 +55,10 @@ async fn other_origins_may_make_requests_without_credentials() {
             .get("access-control-allow-credentials")
             .is_none()
     );
-    assert!(
-        res.header("access-control-expose-headers")
-            .contains("x-request-id")
-    );
+    let exposed = res.header("access-control-expose-headers");
+    assert!(exposed.contains("x-request-id"), "{exposed}");
+    // clients follow it to page through lists
+    assert!(exposed.contains("link"), "{exposed}");
     assert!(res.header("vary").contains("origin"));
 }
 

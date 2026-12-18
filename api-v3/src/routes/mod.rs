@@ -202,6 +202,7 @@ fn cors(allowed_origins: Arc<[HeaderValue]>) -> CorsLayer {
         ])
         .expose_headers([
             HeaderName::from_static("x-request-id"),
+            header::LINK,
             header::LOCATION,
             header::RETRY_AFTER,
             header::WWW_AUTHENTICATE,

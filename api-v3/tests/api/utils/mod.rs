@@ -92,6 +92,16 @@ impl TestResponse {
             .to_str()
             .unwrap()
     }
+
+    /// The path in a `Link: <path>; rel="next"` header, if there is one.
+    pub fn next_link(&self) -> Option<String> {
+        let link = self.headers.get("link")?.to_str().unwrap();
+        let path = link
+            .strip_prefix('<')
+            .and_then(|l| l.strip_suffix(">; rel=\"next\""))
+            .unwrap_or_else(|| panic!("unexpected link header {link}"));
+        Some(path.to_owned())
+    }
 }
 
 /// Sends a request and reads the response. Panics if the response breaks a rule

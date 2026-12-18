@@ -250,15 +250,28 @@ async fn feed_now(app: &TestApp, user: Option<&User>, query: &str) -> TestRespon
 
 /// The feed's page as `user`, failing the test if the request fails.
 async fn page(app: &TestApp, user: &User, query: &str) -> Value {
+    poll(app, user, query).await.0
+}
+
+/// The feed's page as `user`, and the query string of the next page. Every page has one.
+async fn poll(app: &TestApp, user: &User, query: &str) -> (Value, String) {
     let res = feed(app, Some(user), query).await;
     assert_eq!(res.status, StatusCode::OK, "{query}: {}", res.json());
-    res.json()
+    (res.json(), next_query(&res))
+}
+
+fn next_query(res: &TestResponse) -> String {
+    let link = res
+        .next_link()
+        .expect("the feed always links to the next page");
+    let query = link.strip_prefix("/api/v3/events").unwrap();
+    assert!(query.starts_with('?'), "{link}");
+    query.to_owned()
 }
 
 /// (challenge id, type) for each event on a page.
 fn summary(page: &Value) -> Vec<(i64, String)> {
-    page["items"]
-        .as_array()
+    page.as_array()
         .unwrap()
         .iter()
         .map(|e| {
@@ -414,7 +427,7 @@ async fn describes_each_event() {
     .await
     .unwrap();
 
-    let mut items = page(&f.app, &manager, "").await["items"].clone();
+    let mut items = page(&f.app, &manager, "").await;
     for item in items.as_array_mut().unwrap() {
         assert!(item["id"].is_i64());
         assert!(item["at"].as_str().unwrap().ends_with('Z'));
@@ -479,7 +492,7 @@ async fn describes_challenge_events() {
         .unwrap();
     }
 
-    let items = page(&f.app, &manager, "").await["items"].clone();
+    let items = page(&f.app, &manager, "").await;
     let details: Vec<Value> = items
         .as_array()
         .unwrap()
@@ -528,7 +541,7 @@ async fn challenge_events_have_no_task() {
 }
 
 #[tokio::test]
-async fn polls_from_a_cursor() {
+async fn polls_from_a_link() {
     let f = Fixture::new().await;
     for kind in ["skipped", "closed", "reopened"] {
         event(&f.app, f.task, None, kind).await;
@@ -536,25 +549,19 @@ async fn polls_from_a_cursor() {
     let me = &f.mapper;
     let types =
         |page: &Value| -> Vec<String> { summary(page).into_iter().map(|(_, t)| t).collect() };
-    let cursor = |page: &Value| page["next_cursor"].as_str().unwrap().to_owned();
 
-    let mine = page(&f.app, me, "?user_id=me&limit=2").await;
-    // nothing is by the mapper yet, but there's still a cursor to poll with
+    let (mine, mine_next) = poll(&f.app, me, "?user_id=me&limit=2").await;
+    // nothing is by the mapper yet, but there's still a link to poll
     assert!(types(&mine).is_empty());
 
     let all = format!("?challenge_id={}", f.challenge);
     f.app.make_superuser(me.id).await;
-    let first = page(&f.app, me, &format!("{all}&limit=2")).await;
+    let (first, next) = poll(&f.app, me, &format!("{all}&limit=2")).await;
     assert_eq!(types(&first), ["skipped", "closed"]);
-    let second = page(
-        &f.app,
-        me,
-        &format!("{all}&limit=2&cursor={}", cursor(&first)),
-    )
-    .await;
+    let (second, next) = poll(&f.app, me, &next).await;
     assert_eq!(types(&second), ["reopened"]);
     // caught up
-    let third = page(&f.app, me, &format!("{all}&cursor={}", cursor(&second))).await;
+    let (third, next) = poll(&f.app, me, &next).await;
     assert!(types(&third).is_empty());
 
     // later events come after the cursor, and backfilled history sorts before everything else
@@ -567,7 +574,7 @@ async fn polls_from_a_cursor() {
     .execute(&f.app.db)
     .await
     .unwrap();
-    let fourth = page(&f.app, me, &format!("{all}&cursor={}", cursor(&third))).await;
+    let fourth = page(&f.app, me, &next).await;
     assert_eq!(types(&fourth), ["skipped"]);
     let everything = page(&f.app, me, &all).await;
     assert_eq!(
@@ -578,9 +585,9 @@ async fn polls_from_a_cursor() {
     let only = page(&f.app, me, &format!("{all}&type=reopened,closed")).await;
     assert_eq!(types(&only), ["closed", "closed", "reopened"]);
 
-    // an empty page's cursor moves up to the watermark, but not past anything that comes later
+    // an empty page's link moves up to the watermark, but not past anything that comes later
     event(&f.app, f.task, Some(me.id), "skipped").await;
-    let later = page(&f.app, me, &format!("?user_id=me&cursor={}", cursor(&mine))).await;
+    let later = page(&f.app, me, &mine_next).await;
     assert_eq!(types(&later), ["skipped"]);
 }
 
@@ -592,11 +599,11 @@ async fn starts_from_now() {
     let all = format!("?challenge_id={}", f.challenge);
     event(&f.app, f.task, None, "skipped").await;
 
-    let now = page(&f.app, me, &format!("{all}&cursor=now")).await;
+    let (now, next) = poll(&f.app, me, &format!("{all}&cursor=now")).await;
     assert_eq!(summary(&now), []);
+    assert!(!next.contains("cursor=now"), "{next}");
     event(&f.app, f.task, None, "closed").await;
-    let cursor = now["next_cursor"].as_str().unwrap();
-    let later = page(&f.app, me, &format!("{all}&cursor={cursor}")).await;
+    let later = page(&f.app, me, &next).await;
     assert_eq!(
         summary(&later),
         [(i64::from(f.challenge.0), "closed".to_owned())]
@@ -621,8 +628,8 @@ async fn holds_back_events_until_older_transactions_finish() {
     // the newer event is held back while `older` could still write one that sorts before it
     let res = feed_now(&f.app, Some(me), &all).await;
     assert_eq!(res.status, StatusCode::OK);
-    let held = res.json();
-    assert_eq!(summary(&held), []);
+    assert_eq!(summary(&res.json()), []);
+    let held_next = next_query(&res);
 
     sqlx::query!(
         "INSERT INTO events (challenge_id, task_id, type) VALUES ($1, $2, 'closed')",
@@ -634,9 +641,8 @@ async fn holds_back_events_until_older_transactions_finish() {
     .unwrap();
     older.commit().await.unwrap();
 
-    // both arrive in transaction order, even when polling from the cursor of the held page
-    let cursor = held["next_cursor"].as_str().unwrap();
-    for query in [all.clone(), format!("{all}&cursor={cursor}")] {
+    // both arrive in transaction order, even when polling from the held page's link
+    for query in [all.clone(), held_next] {
         let types: Vec<String> = summary(&page(&f.app, me, &query).await)
             .into_iter()
             .map(|(_, t)| t)

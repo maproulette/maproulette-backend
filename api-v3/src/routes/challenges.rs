@@ -12,7 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::challenge_settings::{ChallengePatch, NewChallenge, metadata_limits};
 use super::extract::{JsonBody, Path, Query};
-use super::pagination::{Cursor, Limit, Page};
+use super::pagination::{Cursor, Limit, ListUrl, Page};
 use super::users::UserDto;
 use crate::AppState;
 use crate::auth::{Principal, public_cache};
@@ -453,7 +453,7 @@ pub struct ListQuery {
     security((), ("session" = []), ("bearer" = ["challenges:read"])),
     params(ListQuery),
     responses(
-        (status = 200, description = "A page of challenges", body = Page<ChallengeDto>),
+        (status = 200, description = "A page of challenges", body = [ChallengeDto], headers(("link" = String, description = "`<url>; rel=\"next\"`: the next page. Absent on the last page."))),
         (status = 401, description = "No credential with `role`, or an invalid token", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "A token without `challenges:read`, with `role`", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "An invalid query parameter", body = Problem, content_type = "application/problem+json"),
@@ -463,6 +463,7 @@ pub async fn list(
     State(state): State<AppState>,
     principal: Option<Principal>,
     Query(query): Query<ListQuery>,
+    url: ListUrl,
 ) -> Result<impl IntoResponse, Error> {
     let role = query.role.map(Role::from);
     let user = authz::list_challenges(principal.as_ref(), role)?;
@@ -489,7 +490,7 @@ pub async fn list(
         });
     let limit = query.limit.0;
     let positions = db::challenges::list(&state.db, &filter, after, limit + 1).await?;
-    let page = Page::new(positions, limit, |p| {
+    let page = Page::new(positions, limit, &url, |p| {
         (p.exact, p.all_words, p.score, p.id.0)
     });
     let ids: Vec<ChallengeId> = page.items.iter().map(|p| p.id).collect();
@@ -519,9 +520,9 @@ pub async fn list(
     }
     Ok((
         public_cache(),
-        Json(Page {
+        Page {
             items,
-            next_cursor: page.next_cursor,
-        }),
+            next: page.next,
+        },
     ))
 }

@@ -1,6 +1,5 @@
 //! The activity feed: `GET /events`.
 
-use axum::Json;
 use axum::extract::State;
 use serde::de::{Error as _, IntoDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -9,7 +8,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::challenge_tasks::UploadSummary;
 use super::extract::{CommaSeparated, Query};
-use super::pagination::{Cursor, FeedPage, Limit};
+use super::pagination::{Cursor, Limit, ListUrl, Page};
 use super::users::UserDto;
 use crate::AppState;
 use crate::auth::Principal;
@@ -171,8 +170,9 @@ impl<'de> Deserialize<'de> for UserParam {
     }
 }
 
-/// `cursor`: a `next_cursor`, or `now`. Encoded cursors are base64 of a JSON array, so they
-/// all start with `W` and can't be `now`.
+/// The `cursor` parameter, either `now` or an opaque base64-encoded value returned in a
+/// `Link` header which the client follows. Cursor values are JSON arrays so they all begin
+/// with `W` when base64-encoded, and thus can't collide with the special value `now`.
 enum FeedCursor {
     Now,
     At(Cursor<(i64, i64)>),
@@ -207,8 +207,9 @@ pub struct EventQuery {
     #[serde(default, rename = "type")]
     #[param(rename = "type", value_type = Option<String>)]
     kind: CommaSeparated<EventType>,
-    /// The `next_cursor` from the previous page, or `now` to skip history and start at the
-    /// present. Without it, the feed starts at the beginning.
+    /// Where to start returning events from. If omitted, starts at the beginning. Use `now`
+    /// to skip history and start at the present. Responses include a `Link` header with the
+    /// cursor value for the next page.
     #[param(value_type = Option<String>)]
     cursor: Option<FeedCursor>,
     #[serde(default)]
@@ -221,12 +222,11 @@ pub struct EventQuery {
 /// By default, this returns every event on every challenge where the caller has been granted
 /// a role. Optional filters can narrow to events matching specific criteria.
 ///
-/// Unlike other lists, a feed has no last page, so callers can poll the endpoint with
-/// `next_cursor` to get what happened since their last request. Use `cursor=now` if you
-/// want to start at the present (it returns no events and a cursor at the present).
-/// A page with fewer than `limit` events means there's nothing more for now. Its cursor
-/// may move past the last event on the page (to where the feed has been read up to), so
-/// always continue from `next_cursor`.
+/// Unlike other lists, a feed has no last page. Every response has a `Link` header which
+/// callers can follow to get events that happened since their last request. Use `cursor=now`
+/// if you want to start at the present (it returns no events, and a link to the current
+/// position). If `Link` returns no items (or fewer than `limit` items), it means you're
+/// caught up; wait a while before fetching the next `Link`.
 ///
 /// Events are ordered by when their transaction started, and an event shows up only once no
 /// running transaction could still add one before it, so a cursor never skips an event. The
@@ -239,7 +239,7 @@ pub struct EventQuery {
     security(("session" = []), ("bearer" = ["challenges:read"])),
     params(EventQuery),
     responses(
-        (status = 200, description = "A page of events", body = FeedPage<EventDto>),
+        (status = 200, description = "A page of events", body = [EventDto], headers(("link" = String, description = "`<url>; rel=\"next\"`: where the next poll starts. Always present."))),
         (status = 401, description = "Not authenticated", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "No role on a challenge in `challenge_id`, or a token without `challenges:read`", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "A challenge in `challenge_id`, or the task in `task_id`, doesn't exist", body = Problem, content_type = "application/problem+json"),
@@ -250,7 +250,8 @@ pub async fn list(
     State(state): State<AppState>,
     principal: Principal,
     Query(query): Query<EventQuery>,
-) -> Result<Json<FeedPage<EventDto>>, Error> {
+    url: ListUrl,
+) -> Result<Page<EventDto>, Error> {
     let challenges: Vec<ChallengeId> = query.challenge_id.0.into_iter().map(ChallengeId).collect();
     if challenges.len() > MAX_CHALLENGES {
         return Err(Error::Validation(vec![FieldError::parameter(
@@ -309,8 +310,8 @@ pub async fn list(
         // its last match on every poll. Id 0 sorts before any event with the watermark's xid.
         _ => after.map_or((watermark, 0), |a| a.max((watermark, 0))),
     };
-    Ok(Json(FeedPage {
+    Ok(Page {
         items: events.into_iter().map(EventDto::from).collect(),
-        next_cursor: Cursor(next).encode(),
-    }))
+        next: Some(url.next(&Cursor(next))),
+    })
 }

@@ -288,9 +288,16 @@ async fn list_ids(app: &TestApp, caller: Caller<'_>, query: &str) -> Vec<i32> {
     ids(&res.json())
 }
 
+/// The query string of the list's next page.
+fn next_query(res: &TestResponse) -> String {
+    let link = res.next_link().unwrap();
+    let query = link.strip_prefix("/api/v3/challenges").unwrap();
+    assert!(query.starts_with('?'), "{link}");
+    query.to_owned()
+}
+
 fn ids(page: &Value) -> Vec<i32> {
-    page["items"]
-        .as_array()
+    page.as_array()
         .unwrap()
         .iter()
         .map(|c| c["id"].as_i64().unwrap() as i32)
@@ -399,8 +406,7 @@ async fn viewer_has_the_callers_effective_role() {
     );
 
     let viewers = |page: Value| -> Vec<Value> {
-        page["items"]
-            .as_array()
+        page.as_array()
             .unwrap()
             .iter()
             .map(|c| c["viewer"].clone())
@@ -529,15 +535,9 @@ async fn searches_names_word_by_word() {
     // paging continues through the ranking
     let res = list(&app, Caller::Anonymous, "?q=crossings&limit=1").await;
     assert_eq!(ids(&res.json()), [c[3]]);
-    let next = res.json()["next_cursor"].as_str().unwrap().to_owned();
-    let res = list(
-        &app,
-        Caller::Anonymous,
-        &format!("?q=crossings&limit=1&cursor={next}"),
-    )
-    .await;
+    let res = list(&app, Caller::Anonymous, &next_query(&res)).await;
     assert_eq!(ids(&res.json()), [c[2]]);
-    assert_eq!(res.json()["next_cursor"], Value::Null);
+    assert_eq!(res.next_link(), None);
 
     for q in ["", "%20%20"] {
         let res = list(&app, Caller::Anonymous, &format!("?q={q}")).await;
@@ -560,10 +560,9 @@ async fn pages_through_challenges() {
     loop {
         let res = list(&app, Caller::Anonymous, &query).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.json());
-        let page = res.json();
-        seen.extend(ids(&page));
-        match page["next_cursor"].as_str() {
-            Some(cursor) => query = format!("?limit=2&cursor={cursor}"),
+        seen.extend(ids(&res.json()));
+        match res.next_link() {
+            Some(_) => query = next_query(&res),
             None => break,
         }
     }
@@ -575,7 +574,7 @@ async fn pages_through_challenges() {
         .get(&format!("/api/v3/challenges/{}", expected[0]))
         .await
         .json();
-    assert_eq!(page["items"][0], one);
+    assert_eq!(page[0], one);
 
     for (query, parameter) in [
         ("?limit=0", "limit"),

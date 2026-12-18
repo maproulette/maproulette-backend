@@ -73,18 +73,20 @@ async fn get_ok(app: &TestApp, path: &str) -> Value {
     res.json()
 }
 
-/// The text of every comment, following `next_cursor` to the end.
+/// The text of every comment, following `Link` headers to the end.
 async fn all(app: &TestApp, path: &str, limit: u32) -> Vec<Value> {
     let sep = if path.contains('?') { '&' } else { '?' };
     let mut query = format!("{path}{sep}limit={limit}");
     let mut seen = Vec::new();
     loop {
-        let page = get_ok(app, &query).await;
-        let items = page["items"].as_array().unwrap();
+        let res = app.get(&query).await;
+        assert_eq!(res.status, StatusCode::OK, "{query}: {}", res.json());
+        let page = res.json();
+        let items = page.as_array().unwrap();
         assert!(items.len() <= limit as usize);
         seen.extend(items.iter().map(|c| c["comment"].clone()));
-        match page["next_cursor"].as_str() {
-            Some(cursor) => query = format!("{path}{sep}limit={limit}&cursor={cursor}"),
+        match res.next_link() {
+            Some(link) => query = link,
             None => return seen,
         }
     }
@@ -115,16 +117,13 @@ async fn reads_challenge_comments() {
     .await;
     assert_eq!(
         page,
-        json!({
-            "items": [{
+        json!([{
                 "id": id,
-                "task_id": null,
-                "created_at": "2026-01-02T03:04:05.123456Z",
-                "user": f.user(),
-                "comment": "Imagery is old",
-            }],
-            "next_cursor": null,
-        })
+            "task_id": null,
+            "created_at": "2026-01-02T03:04:05.123456Z",
+            "user": f.user(),
+            "comment": "Imagery is old",
+        }])
     );
 }
 
@@ -153,16 +152,13 @@ async fn reads_task_comments() {
     let page = get_ok(&f.app, &format!("/api/v3/tasks/{}/comments", f.task)).await;
     assert_eq!(
         page,
-        json!({
-            "items": [{
+        json!([{
                 "id": id,
-                "task_id": f.task.0,
-                "created_at": "2026-01-02T03:04:05Z",
-                "user": f.user(),
-                "comment": "No imagery",
-            }],
-            "next_cursor": null,
-        })
+            "task_id": f.task.0,
+            "created_at": "2026-01-02T03:04:05Z",
+            "user": f.user(),
+            "comment": "No imagery",
+        }])
     );
 }
 
@@ -218,7 +214,7 @@ async fn erased_users_comments_have_no_user_or_text() {
         &format!("/api/v3/challenges/{}/comments?tasks=true", f.challenge),
     )
     .await;
-    let items = page["items"].as_array().unwrap();
+    let items = page.as_array().unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["comment"], Value::Null);
     assert_eq!(items[0]["user"], f.user());
@@ -244,7 +240,7 @@ async fn erased_users_comments_have_no_user_or_text() {
             .bearer_auth(token.as_str()),
     )
     .await;
-    let events = res.json()["items"].clone();
+    let events = res.json();
     assert_eq!(events.as_array().unwrap().len(), 2, "{events}");
     assert_eq!(events[0]["comment"], Value::Null);
     assert_eq!(events[1]["comment"], Value::Null);
@@ -411,7 +407,7 @@ async fn posts_challenge_comments() {
         &format!("/api/v3/challenges/{}/comments", f.challenge),
     )
     .await;
-    assert_eq!(page["items"], json!([created]));
+    assert_eq!(page, json!([created]));
 
     let events = sqlx::query!(
         "SELECT type, task_id, user_id, comment_id FROM events WHERE challenge_id = $1",
