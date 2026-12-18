@@ -72,6 +72,29 @@ impl TestApp {
     pub async fn get(&self, path: &str) -> TestResponse {
         send(self.request(Method::GET, path)).await
     }
+
+    /// Waits until the feed's watermark has passed every event written so far. The watermark is
+    /// for the whole Postgres cluster, so other tests' transactions can hold it back for a while.
+    pub async fn settle(&self) {
+        let xid = sqlx::query_scalar!(r#"SELECT pg_current_xact_id()::text::bigint AS "xid!""#)
+            .fetch_one(&self.db)
+            .await
+            .unwrap();
+        for _ in 0..1500 {
+            let passed = sqlx::query_scalar!(
+                r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint > $1 AS "passed!""#,
+                xid
+            )
+            .fetch_one(&self.db)
+            .await
+            .unwrap();
+            if passed {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the watermark didn't pass xid {xid}");
+    }
 }
 
 pub struct TestResponse {

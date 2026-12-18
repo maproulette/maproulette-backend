@@ -1,7 +1,5 @@
 //! Tests for the `events` table and `GET /events`.
 
-use std::time::Duration;
-
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -206,32 +204,9 @@ async fn events_carry_their_transactions_id() {
     assert!(same);
 }
 
-/// Waits until the feed's watermark has passed every event written so far. The watermark is
-/// for the whole Postgres cluster, so other tests' transactions can hold it back for a while.
-async fn settle(app: &TestApp) {
-    let xid = sqlx::query_scalar!(r#"SELECT pg_current_xact_id()::text::bigint AS "xid!""#)
-        .fetch_one(&app.db)
-        .await
-        .unwrap();
-    for _ in 0..1500 {
-        let passed = sqlx::query_scalar!(
-            r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint > $1 AS "passed!""#,
-            xid
-        )
-        .fetch_one(&app.db)
-        .await
-        .unwrap();
-        if passed {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("the watermark didn't pass xid {xid}");
-}
-
 /// Reads the feed as `user`, or anonymously, once the watermark has passed every event.
 async fn feed(app: &TestApp, user: Option<&User>, query: &str) -> TestResponse {
-    settle(app).await;
+    app.settle().await;
     feed_now(app, user, query).await
 }
 
@@ -377,7 +352,7 @@ async fn shows_events_on_challenges_with_a_role() {
         StatusCode::UNAUTHORIZED
     );
     let (token, _) = f.app.credential(&manager, "pat", &["tasks:map"]).await;
-    settle(&f.app).await;
+    f.app.settle().await;
     let req = f
         .app
         .request(Method::GET, "/api/v3/events")

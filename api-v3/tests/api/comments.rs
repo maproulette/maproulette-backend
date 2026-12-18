@@ -233,6 +233,7 @@ async fn erased_users_comments_have_no_user_or_text() {
         .app
         .credential(&f.mapper, "pat", &["challenges:read"])
         .await;
+    f.app.settle().await;
     let path = format!("/api/v3/events?challenge_id={}", f.challenge);
     let res = send(
         f.app
